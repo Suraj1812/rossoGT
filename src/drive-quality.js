@@ -7,7 +7,7 @@ export function createDriveQuality(renderer,park,button) {
   const compact=matchMedia('(pointer: coarse)').matches;
   const order=['high','balanced','performance'];
   let mode='auto',tier=compact?1:0,width=1,height=1;
-  let samples=0,total=0,warmup=90;
+  let samples=0,total=0,warmup=1500;
   let previous=0;
   function apply() {
     const preset=presets[order[tier]];
@@ -21,17 +21,18 @@ export function createDriveQuality(renderer,park,button) {
   function cycle() {
     mode=({auto:'high',high:'balanced',balanced:'performance',performance:'auto'})[mode];
     tier=mode==='auto'?(compact?1:0):order.indexOf(mode);
-    warmup=90;samples=0;total=0;apply();
+    warmup=1500;samples=0;total=0;apply();
   }
   function sample(now) {
     const milliseconds=previous?now-previous:0;previous=now;
-    if(mode!=='auto'||warmup-->0||milliseconds<=0||milliseconds>100)return;
+    if(mode!=='auto'||milliseconds<=0||milliseconds>1000)return;
+    if(warmup>0){warmup-=milliseconds;return;}
     total+=milliseconds;samples++;
-    if(samples<90)return;
+    if(total<2400||samples<12)return;
     const average=total/samples;
-    if(average>(compact?29:23)&&tier<2){tier++;apply();warmup=120;}
+    if(average>(compact?29:23)&&tier<2){tier++;apply();warmup=1800;}
     samples=0;total=0;
   }
   button.addEventListener('click',cycle);
-  return {resize,sample,setPark(next){park=next;apply();},reset(){previous=0;warmup=90;},get label(){return order[tier];}};
+  return {resize,sample,setPark(next){park=next;apply();},reset(){previous=0;warmup=1500;},get label(){return order[tier];}};
 }

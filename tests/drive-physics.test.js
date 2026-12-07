@@ -90,3 +90,26 @@ test('a high-speed verge crossing slows the car progressively',()=>{
  stepVehicle(state,input(),1/60,false);
  assert.ok(state.speed>41&&state.speed<42);
 });
+
+test('shallow scenery contact preserves tangential travel, head-on contact stops',async()=>{
+  const {resolveSceneryContact}=await import('../src/drive-physics.js');
+  const previous={x:-.04,z:0},wall=x=>x>=0;
+  const grazing={x:.02,z:.59,speed:20,heading:.10,yawRate:.1};
+  resolveSceneryContact(grazing,previous,wall);
+  assert.ok(grazing.x<0&&grazing.z>.5&&grazing.speed>18);
+  const direct={x:.56,z:0,speed:20,heading:Math.PI/2,yawRate:0};
+  resolveSceneryContact(direct,previous,wall);
+  assert.equal(direct.speed,0);
+  assert.equal(direct.x,previous.x);
+});
+
+test('body springs settle at comparable pitch across frame rates',async()=>{
+  const {createSuspension,stepSuspension}=await import('../src/drive-suspension.js');
+  function simulate(hz){
+    const s=createSuspension(),state={...parked(),speed:18};
+    for(let i=0;i<hz;i++)stepSuspension(s,state,-8,true,1/hz);
+    assert.ok(s.pitch.value>.01);
+    return s.pitch.value;
+  }
+  assert.ok(Math.abs(simulate(30)-simulate(120))<.001);
+});

@@ -13,6 +13,7 @@ export function createRoadNetwork(route,profile) {
   for(let distance=120;distance<length-100;distance+=spacing) {
     const t=distance/length;
     junctions.push({t,point:at(t,0),distance});
+    if(!urban)roads.push({points:[at(t,30),at(t,60)],halfWidth:4});
     if(profile.region==='germany') {
       for(const side of [-1,1])roads.push({points:Array.from({length:17},(_,i)=>{
         const u=i/16,s=u*u*(3-2*u);

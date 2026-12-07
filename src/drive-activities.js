@@ -23,7 +23,16 @@ export function startActivity(mode,park,state,leftHand=false) {
   p.x+=d.z*lane;p.z-=d.x*lane;
   return p;
  });
- return {mode,points,index:0,elapsed:0,penalty:0,hold:0,radius:course.radius,comfort:100,complete:false,message:''};
+ if(mode==='shuttle'&&park.shuttleStops?.length>=2) {
+  const stops=park.shuttleStops;
+  let pickup=0;
+  for(let i=1;i<stops.length;i++) {
+   if(Math.hypot(stops[i].x-state.x,stops[i].z-state.z)<Math.hypot(stops[pickup].x-state.x,stops[pickup].z-state.z))pickup=i;
+  }
+  const next=pickup+direction;
+  points.splice(0,points.length,stops[pickup],stops[next]??stops[pickup-direction]);
+ }
+ return {mode,points,index:0,elapsed:0,penalty:0,hold:0,radius:mode==='shuttle'&&park.shuttleStops?.length>=2?2.6:course.radius,comfort:100,complete:false,message:''};
 }
 export function advanceActivity(run,state,dt,acceleration,impact) {
  if(!run||run.complete)return;

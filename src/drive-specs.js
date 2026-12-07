@@ -1,9 +1,9 @@
 // Published maximum speeds. The M4 uses the optional M Driver's Package.
 export const driveSpecs = {
-  ferrari: {topKmh: 320, launchAcceleration: 9.3, redline: 9000, shiftSpeeds: [67, 106, 146, 186, 231, 277]},
-  bmw: {topKmh: 290, launchAcceleration: 8.3, redline: 7200, shiftSpeeds: [47, 75, 105, 137, 175, 217, 255]},
-  lamborghini: {topKmh: 350, launchAcceleration: 10.9, redline: 8500, shiftSpeeds: [74, 114, 158, 205, 250, 302]},
-  bugatti: {topKmh: 420, launchAcceleration: 12.1, redline: 6700, shiftSpeeds: [88, 127, 177, 226, 279, 342]}
+  ferrari: {wheelbase: 2.65, topKmh: 320, launchAcceleration: 9.3, redline: 9000, shiftSpeeds: [67, 106, 146, 186, 231, 277]},
+  bmw: {wheelbase: 2.857, topKmh: 290, launchAcceleration: 8.3, redline: 7200, shiftSpeeds: [47, 75, 105, 137, 175, 217, 255]},
+  lamborghini: {wheelbase: 2.7, topKmh: 350, launchAcceleration: 10.9, redline: 8500, shiftSpeeds: [74, 114, 158, 205, 250, 302]},
+  bugatti: {wheelbase: 2.711, topKmh: 420, launchAcceleration: 12.1, redline: 6700, shiftSpeeds: [88, 127, 177, 226, 279, 342]}
 };
 
 export function readPowertrain(speed, throttle, spec) {

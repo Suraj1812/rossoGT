@@ -1,8 +1,10 @@
+import {createTyreTrail} from './tyre-trail.js';
+import {createSuspension,stepSuspension} from './drive-suspension.js';
 import * as T from './vendor/three.module.js';
 import {createPark} from './park.js';
 import {createDriveAudio} from './drive-audio.js';
 import {startActivity,advanceActivity} from './drive-activities.js';
-import {stepVehicle} from './drive-physics.js';
+import {stepVehicle,resolveSceneryContact} from './drive-physics.js';
 import {driveSpecs,readPowertrain} from './drive-specs.js';
 import {createDriver} from './driver.js';
 import {createDriveSession,interactSession,stepDriveSession} from './drive-session.js';
@@ -52,15 +54,15 @@ export function createDrive(renderer,scene,onExit) {
   const themes=Object.keys(driveRoutes).filter(id=>!driveRoutes[id].legacy);
   const worlds=new Map();
   let themeIndex=0;
-  let renderWidth=0,renderHeight=0;
+  let renderWidth=0,renderHeight=0,pausedFrameDrawn=false;
   let analogSteering=0;
   const previousPosition={x:0,z:0};
   const headlights=[];
   const brakeMaterials=new Map();
   const lampNames=new Set(['Taillight_Glass','Meshesredlight1Mtl','Red_Lights','Material.002']);
   let brakeLights=false;
-  let pitch=0;
-  let roll=0;
+  let suspension=createSuspension();
+  const tyreTrail=createTyreTrail();
   let cabinSway=0;
   const contactCanvas=document.createElement('canvas');contactCanvas.width=contactCanvas.height=128;
   const contactCtx=contactCanvas.getContext('2d');
@@ -133,11 +135,12 @@ export function createDrive(renderer,scene,onExit) {
     for(const light of headlights) light.visible=night||raining;
     renderer.toneMappingExposure=night?1.05:raining?.9:.84;
     scene.environmentIntensity=night?.17:raining?.36:.5;
+    setBrakeLights(brakeLights,true);
     updateCabinLighting();
   }
 
   function reset() {
-    activity=null;activitySelect.value="";objective.textContent="";park.root.add(waypoint);showWaypoint();
+    activity=null;activitySelect.value="";objective.textContent="";tyreTrail.reset();park.root.add(waypoint,contact,tyreTrail.mesh);showWaypoint();
     park.resetTraffic?.();
     session=createDriveSession();
     interactionButton.hidden=true;fuelGauge.value=1;
@@ -147,8 +150,11 @@ export function createDrive(renderer,scene,onExit) {
     model.rig.position.set(state.x,.025,state.z);
     model.rig.rotation.set(0,state.heading,0);
     model.rig.updateMatrixWorld(true);
+    contact.position.set(state.x,.052,state.z);
+    contact.rotation.set(-Math.PI/2,state.heading,0,"YXZ");
     chaseHeading=state.heading;
-    pitch=0;roll=0;
+    suspension=createSuspension();
+    for(const part of model.parts)if(part.name.includes("wheel_"))part.group.position.copy(part.center);
     setBrakeLights(false);
     positionCamera(0);
     park.update(elapsed,0,state,camera);
@@ -236,7 +242,7 @@ export function createDrive(renderer,scene,onExit) {
       }
     }
     for(const light of headlights) model.rig.add(light,light.target);
-    model.rig.add(contact);
+    park.root.add(contact);
     quality.reset();renderWidth=0;renderHeight=0;
     updateWeather();
   }
@@ -258,13 +264,13 @@ export function createDrive(renderer,scene,onExit) {
     model.rig.visible=false;
     model.rig.position.set(0,0,0);
     model.rig.rotation.set(0,0,0);
-    for(const part of model.parts) part.group.quaternion.identity();
+    for(const part of model.parts){part.group.quaternion.identity();part.group.position.copy(part.center);}
     for(const light of headlights) {
       light.removeFromParent();
       light.target.removeFromParent();
     }
     contact.removeFromParent();
-    setBrakeLights(false);
+    setBrakeLights(false,true);
     brakeMaterials.clear();
     park.root.visible=false;
     scene.background=saved.background;
@@ -290,7 +296,7 @@ export function createDrive(renderer,scene,onExit) {
   }
   function pause() {
     if(!running||paused) return;
-    paused=true;clearControls();audio.stop();
+    paused=true;pausedFrameDrawn=false;clearControls();audio.stop();
     closePanels();pauseButton.hidden=false;
   }
   function resume() {
@@ -330,7 +336,7 @@ export function createDrive(renderer,scene,onExit) {
     const index=themes.indexOf(name);if(!driveRoutes[name]||!running)return;
     if(!worlds.has(name)) {
       // Retain one detailed destination, not four complete GPU worlds.
-      waypoint.removeFromParent();park.root.visible=false;park.dispose();worlds.clear();
+      tyreTrail.mesh.removeFromParent();contact.removeFromParent();waypoint.removeFromParent();park.root.visible=false;park.dispose();worlds.clear();
       const world=createPark(name);world.root.visible=false;scene.add(world.root);worlds.set(name,world);
     }
     if(index>=0)themeIndex=index;park.root.visible=false;park=worlds.get(name);park.root.visible=true;
@@ -402,13 +408,14 @@ export function createDrive(renderer,scene,onExit) {
   window.addEventListener('blur',pause);
   document.addEventListener('visibilitychange',()=>{if(document.hidden) pause();});
 
-  function setBrakeLights(braking) {
-    if(brakeLights===braking)return;
+  function setBrakeLights(braking,force=false) {
+    if(brakeLights===braking&&!force)return;
     brakeLights=braking;
     for(const [material,original] of brakeMaterials) {
       material.emissive.copy(original.color);
-      if(braking)material.emissive.setHex(0xd42615);
-      material.emissiveIntensity=braking?2.5:original.intensity;
+      const lit=running&&(night||raining);
+      if(braking||lit)material.emissive.setHex(0xd42615);
+      material.emissiveIntensity=braking?2.5:lit?.65:original.intensity;
     }
   }
 
@@ -446,6 +453,15 @@ export function createDrive(renderer,scene,onExit) {
       const distance=(portrait?7.4:5.9)+pace*.45;
       camera.position.copy(model.rig.position).addScaledVector(forward,-distance);
       camera.position.y+=2.35;
+      // Shorten the chase boom at the first building face along the sightline.
+      if(park.cameraBlocked)for(let t=.12;t<=1.01;t+=.08){
+        const x=state.x+(camera.position.x-state.x)*t,z=state.z+(camera.position.z-state.z)*t;
+        const y=.85+(camera.position.y-.85)*t;
+        if(!park.cameraBlocked(x,z,.24,y))continue;
+        const clear=Math.max(.06,t-.09);
+        camera.position.set(state.x+(camera.position.x-state.x)*clear,.85+(camera.position.y-.85)*clear,state.z+(camera.position.z-state.z)*clear);
+        break;
+      }
       // Track position directly so acceleration cannot leave the camera behind.
       lookTarget.copy(model.rig.position).addScaledVector(forward,4.2);
       lookTarget.y+=.88;
@@ -457,7 +473,8 @@ export function createDrive(renderer,scene,onExit) {
     if(!running) return false;
     const delta=previous===undefined?0:Math.min((now-previous)/1000,.05);
     previous=now;
-    if(width!==renderWidth||height!==renderHeight){renderWidth=width;renderHeight=height;quality.resize(width,height);}
+    if(width!==renderWidth||height!==renderHeight){renderWidth=width;renderHeight=height;quality.resize(width,height);pausedFrameDrawn=false;}
+    if(paused&&pausedFrameDrawn)return true;
     if(!paused)quality.sample(now);
     camera.aspect=width/height;
     camera.fov=T.MathUtils.lerp(camera.fov,cabin?61:49+Math.min(5,Math.abs(state.speed)*.045),1-Math.exp(-delta*3));
@@ -485,34 +502,38 @@ export function createDrive(renderer,scene,onExit) {
         previousPosition.z=state.z;
         stepVehicle(state,controls,delta/steps,park.onRoad(state.x,state.z),raining?.8:1);
         if(park.collision(state.x,state.z)) {
-          state.x=previousPosition.x;
-          state.z=previousPosition.z;
           impact=Math.abs(state.speed)>1;
-          state.speed=0;
+          resolveSceneryContact(state,previousPosition,park.collision);
           break;
         }
         const hits=park.hitTraffic?.(state);
         if(hits){impact=true;state.speed*=.94**hits;}
       }
-      const roadMotion=Math.min(Math.abs(state.speed)/20,1)*(Math.sin(state.wheelRotation*.19)*.0015+Math.sin(state.wheelRotation*.53)*.0008);
-      model.rig.position.set(state.x,.025+roadMotion,state.z);
       const acceleration=delta>0?(state.speed-speedBefore)/delta:0;
-      const damping=1-Math.exp(-delta*8);
-      pitch=T.MathUtils.lerp(pitch,T.MathUtils.clamp(-acceleration*.0016,-.019,.024),damping);
-      const bank=T.MathUtils.clamp((state.yawRate??0)*state.speed*.002,-.028,.028);
-      roll=T.MathUtils.lerp(roll,bank,damping);
+      const paved=park.onRoad(state.x,state.z);
+      stepSuspension(suspension,state,acceleration,paved,delta);
+      const pitch=suspension.pitch.value,roll=suspension.roll.value,heave=suspension.heave.value;
+      model.rig.position.set(state.x,.025+heave,state.z);
       model.rig.rotation.set(pitch,state.heading,roll,'YXZ');
+      contact.position.set(state.x,.052,state.z);
+      contact.rotation.set(-Math.PI/2,state.heading,0,'YXZ');
       setBrakeLights(controls.brake||controls.reverse>0&&state.speed>0);
       for(const part of model.parts) {
-        if(!part.name.startsWith('wheel_')) continue;
-        part.group.rotation.set(state.wheelRotation,part.name.startsWith('wheel_f')?state.steering:0,0,'YXZ');
+        if(!part.name.startsWith('wheel_')&&!part.name.startsWith('brake_wheel_'))continue;
+        const front=part.name.includes('wheel_f'),left=part.name.endsWith('l');
+        const corner=(front?0:2)+(left?0:1);
+        const {x,y,z}=part.center;
+        part.group.position.y=y+suspension.heights[corner]-heave-x*roll+z*pitch;
+        const steer=front?Math.atan2(Math.tan(state.steering),1-x*Math.tan(state.steering)/spec.wheelbase):0;
+        part.group.rotation.set(part.name.startsWith('brake_')?0:state.wheelRotation,steer,0,'YXZ');
       }
       model.rig.updateMatrixWorld(true);
       positionCamera(delta);
+      tyreTrail.update(delta,state,raining,paved,camera);
       park.update(elapsed,delta,state,camera);
       if(activity&&!activity.complete){
         advanceActivity(activity,state,delta,acceleration,impact);
-        objective.textContent=activity.message;
+        if(objective.textContent!==activity.message)objective.textContent=activity.message;
         showWaypoint();
         if(activity.complete)activitySelect.value='';
       }
@@ -520,12 +541,14 @@ export function createDrive(renderer,scene,onExit) {
       const {gear,revs}=readPowertrain(state.speed,controls.forward,spec);
       const speed=Math.round(Math.abs(state.speed)*3.6);
       updateCabin(steeringTurn(),{speed,gear,revs,brake:controls.brake});
-      audio.update(revs,controls.forward);
+      audio.update(revs,controls.forward,state.speed,raining,paved,cabin);
+      if(impact)audio.impact(Math.abs(speedBefore),cabin);
       speedText.textContent=String(speed).padStart(3,'0');
       gearText.textContent=gear;
       revBar.style.transform='scaleX('+revs+')';
     }
     renderer.render(scene,camera);
+    pausedFrameDrawn=paused;
     return true;
   }
   return {begin,end,frame,pause,setTheme,unlockAudio:()=>audio.unlock().catch(error=>console.warn('Audio unavailable',error)),get running(){return running;}};

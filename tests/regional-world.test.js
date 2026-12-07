@@ -56,3 +56,33 @@ test('vehicle impacts remove traffic once, run debris, and restore on reset',()=
   world.dispose();
  }
 });
+
+test('Autobahn shoulder rails follow the mesh and leave the exit accessible',()=>{
+ const world=createPark('germany');
+ try {
+  const {curve,profile}=makeDriveRoute('germany'),network=createRoadNetwork(curve,profile);
+  const junction=network.junctions[1].distance,length=curve.getLength();
+  for(const [metres,offset,blocked] of [[junction-220,10.45,true],[junction-65,10.45,false],[junction,0,true],[30,0,false]]){
+   const p=network.at(metres/length,offset);
+   if(world.collision(p.x,p.z)!==blocked)throw Error('unexpected rail at '+metres+' / '+offset);
+  }
+ }finally{world.dispose();}
+});
+
+test('city traffic waits behind the red stop line, then proceeds on green',()=>{
+ const world=createPark('newyork');
+ try {
+  const {curve,profile}=makeDriveRoute('newyork'),network=createRoadNetwork(curve,profile);
+  const start=profile.start*curve.getLength()+152;
+  const initial=network.at(start/curve.getLength(),-6.2);
+  const car=world.root.children.find(o=>o.name==='traffic-car'&&o.position.distanceTo(initial)<.1);
+  if(!car)throw Error('test traffic vehicle missing');
+  const junction=network.junctions.find(j=>j.distance>start);
+  const line=network.at(junction.t,-6.2).z-10;
+  const camera=new T.PerspectiveCamera(),player=world.spawn();
+  for(let i=0;i<600;i++)world.update(20-junction.t*20,.05,player,camera);
+  if(car.position.z>line-2||car.position.z<line-5)throw Error('car did not stop with its nose behind the crossing');
+  for(let i=0;i<120;i++)world.update(4-junction.t*20,.05,player,camera);
+  if(car.position.z<line+5)throw Error('car stayed stopped on green');
+ }finally{world.dispose();}
+});

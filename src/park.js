@@ -68,6 +68,19 @@ export function createPark(theme='india') {
   roadSurface.normalScale.set(.4,.4);
   grassSurface.normalMap=loadTexture(desert?'sand-normal.jpg':'grass-normal.jpg',[72*scale,72*scale],false);
   grassSurface.normalScale.set(.65,.65);
+  // Low-frequency surface variation sits underneath the asphalt grain.
+  const patchSize=128,roughnessData=new Uint8Array(patchSize*patchSize*4);
+  for(let y=0;y<patchSize;y++)for(let x=0;x<patchSize;x++) {
+    const u=x*2*Math.PI/patchSize,v=y*2*Math.PI/patchSize;
+    const patches=Math.sin(u+Math.sin(v*2))*.46+Math.cos(v*3-u)*.31+Math.sin(4*u+v)*.23;
+    const value=Math.round(196+54*patches);
+    roughnessData.set([value,value,value,255],(y*patchSize+x)*4);
+  }
+  const patches=new T.DataTexture(roughnessData,patchSize,patchSize);
+  patches.wrapS=patches.wrapT=T.RepeatWrapping;
+  patches.magFilter=T.LinearFilter;patches.minFilter=T.LinearMipmapLinearFilter;
+  patches.generateMipmaps=true;patches.repeat.set(2,route.getLength()/22);patches.needsUpdate=true;
+  roadSurface.roughnessMap=patches;
   const terrain=new T.PlaneGeometry(700*scale,700*scale,80,80);
   const terrainPositions=terrain.attributes.position;
   for(let i=0;i<terrainPositions.count;i++) {
@@ -134,15 +147,27 @@ export function createPark(theme='india') {
     }
     batch.receiveShadow=true;root.add(batch);
   }
+  const railSamples=[];
   if(highway&&!urban) {
     const barrierSurface=material(0x9ba5ad,.44,.52);
+    const length=route.getLength();
+    function hasRail(t,offset) {
+      if(!region)return true;
+      const distance=t*length;
+      if(distance<80||length-distance<80)return false;
+      if(theme==='germany'&&offset===0)return true;
+      const opening=theme==='germany'?108:46;
+      return !region.network.junctions.some(j=>Math.abs(j.distance-distance)<opening);
+    }
     function guardrail(offset) {
       const profile=[[-.075,.51],[-.105,.60],[-.042,.67],[-.105,.74],[-.075,.82],[.075,.82],[.075,.51]];
-      for(let start=0;start<segments;start+=24) {
-        if(region&&(start/segments*route.getLength()<80||(1-start/segments)*route.getLength()<80||(theme!=='germany'||offset!==0)&&region.network.atJunction(pointAt(start/segments).x,pointAt(start/segments).z)))continue;
-        const end=Math.min(segments,start+24);
+      for(let start=0;start<segments;) {
+        if(!hasRail((start+.5)/segments,offset)){start++;continue;}
+        let end=start+1;
+        while(end<segments&&end-start<24&&hasRail((end+.5)/segments,offset))end++;
         const points=[],indices=[];
         for(let i=start;i<=end;i++) {
+          railSamples.push(pointAt(i/segments,offset));
           for(const [x,y] of profile)points.push(...pointAt(i/segments,offset+x,y).toArray());
           if(i<end)for(let j=0;j<profile.length;j++) {
             const a=(i-start)*profile.length+j,b=(i-start)*profile.length+(j+1)%profile.length;
@@ -151,6 +176,7 @@ export function createPark(theme='india') {
         }
         const geometry=new T.BufferGeometry();geometry.setAttribute('position',new T.Float32BufferAttribute(points,3));geometry.setIndex(indices);geometry.computeVertexNormals();
         const rail=mesh(root,geometry,barrierSurface);rail.castShadow=false;
+        railSamples.push(null);start=end;
       }
     }
     const count=Math.round(route.getLength()/12);
@@ -159,7 +185,8 @@ export function createPark(theme='india') {
       guardrail(offset);
       for(let i=0;i<count;i++) {
         dummy.position.copy(pointAt(i/count,offset,.425));
-        if(region&&(i/count*route.getLength()<80||(1-i/count)*route.getLength()<80||(theme!=='germany'||offset!==0)&&region.network.atJunction(dummy.position.x,dummy.position.z)))dummy.position.y=-10;dummy.rotation.set(0,0,0);dummy.scale.setScalar(1);dummy.updateMatrix();
+        if(!hasRail(i/count,offset))dummy.position.y=-10;
+        dummy.rotation.set(0,0,0);dummy.scale.setScalar(1);dummy.updateMatrix();
         posts.setMatrixAt(sideIndex*count+i,dummy.matrix);
       }
     }
@@ -266,7 +293,17 @@ export function createPark(theme='india') {
     rock.scale.set(1.3,.55,.85);rock.rotation.y=a;
   }
   }
-  for(let i=0;i<(urban?80:24);i++) {
+  const lampCount=urban?80:24;
+  const poolMap=canvasTexture(64,(ctx,size)=>{
+    const glow=ctx.createRadialGradient(32,32,0,32,32,32);
+    glow.addColorStop(0,'rgba(255,231,183,.60)');glow.addColorStop(.38,'rgba(255,218,154,.27)');
+    glow.addColorStop(1,'rgba(255,211,146,0)');ctx.fillStyle=glow;ctx.fillRect(0,0,size,size);
+  });
+  const lampPools=new T.InstancedMesh(new T.PlaneGeometry(12,11),new T.MeshBasicMaterial({
+    map:poolMap,transparent:true,blending:T.AdditiveBlending,depthWrite:false,opacity:.48
+  }),lampCount);
+  root.add(lampPools);
+  for(let i=0;i<lampCount;i++) {
     const t=i/(urban?80:24);
     const p=pointAt(t,-(highway?16.4:12.4),0);
     const tangent=route.getTangentAt(t);
@@ -283,6 +320,9 @@ export function createPark(theme='india') {
     mesh(lamp,new T.BoxGeometry(.45,.16,.42),steel,[0,4.83,0]);
     const bulb=mesh(lamp,new T.PlaneGeometry(.34,.30),new T.MeshBasicMaterial({color:0xffd590}),[0,4.735,0]);
     bulb.rotation.x=Math.PI/2;
+    dummy.position.copy(lamp.position);dummy.position.y=.059;
+    dummy.rotation.set(-Math.PI/2,lamp.rotation.y,0,'YXZ');dummy.scale.setScalar(1);dummy.updateMatrix();
+    lampPools.setMatrixAt(i,dummy.matrix);
     root.add(lamp);
   }
 
@@ -311,7 +351,7 @@ export function createPark(theme='india') {
       group.add(leg,arm);limbs.push({leg,arm,side});
     }
     root.add(group);
-    walkers.push({group,limbs,t:regional?profile.start+(index*17-90)/route.getLength():index/11,offset:index%2?(highway?13.8:9.2):-(highway?13.8:9.2),speed:regional?1.1/route.getLength():(.0007+random()*.0006)/scale,phase:random()*6});
+    walkers.push({group,limbs,t:regional?profile.start+(index*17-90)/route.getLength():index/11,offset:index%2?(highway?13.8:9.2):-(highway?13.8:9.2),speed:(.9+random()*.55)/route.getLength(),direction:index%3===0?-1:1,pace:1,yieldOffset:0,phase:random()*6});
   }
   for(let i=0;i<(urban?30:regional?4:desert?4:11);i++) person(i);
 
@@ -436,7 +476,8 @@ export function createPark(theme='india') {
   function weather(night,raining) {
     isNight=night;isRain=raining;
     sky.visible=!night;moon.visible=stars.visible=night;
-    rain.visible=raining;
+    rain.visible=raining;lampPools.visible=night;lampPools.material.opacity=raining?.66:.46;
+    roadSurface.normalScale.setScalar(raining?.24:.46);
     skyUniforms.sunPosition.value.set(65,coast?55:95,-70).normalize();
     skyUniforms.turbidity.value=raining?18:3.4;
     sun.color.setHex(night?0x93b3ec:0xffeed4);
@@ -446,43 +487,70 @@ export function createPark(theme='india') {
     cloudMaterial.color.setHex(raining?0x6e7b89:0xffffff);
     cloudMaterial.opacity=night?.14:raining?.94:.7;
     roadSurface.roughness=raining?.25:.9;
-    roadSurface.metalness=raining?.2:.02;
+    roadSurface.metalness=.02;
     return new T.FogExp2(night?0x0d1726:raining?0x88949c:0xb4c9d8,raining?.006:night?.0033:.0018);
   }
 
+  const cloudOrigin=new T.Vector3();
+  const sunDirection=new T.Vector3(65,coast?55:95,-70);
+  const shadowRight=new T.Vector3().crossVectors(up,sunDirection).normalize();
+  const shadowUp=new T.Vector3().crossVectors(sunDirection,shadowRight).normalize();
   function update(time,delta,position,camera) {
     const step=Math.min(delta,.05);
     sun.target.position.set(position.x,0,position.z);
-    sun.position.set(position.x+65,coast?55:95,position.z-70);
+    const aim=sun.target.position,texel=84/sun.shadow.mapSize.x;
+    // Snap the light-space projection so stationary surfaces keep stable shadows.
+    for(const axis of [shadowRight,shadowUp]){
+      const projected=aim.dot(axis);
+      aim.addScaledVector(axis,Math.round(projected/texel)*texel-projected);
+    }
+    sun.position.copy(aim).add(sunDirection);
+    sky.position.set(position.x,0,position.z);
     moon.position.set(position.x-190,240,position.z+350);
     stars.position.set(position.x,0,position.z);
     for(const cloud of clouds) {
-      cloud.position.x+=step*.6;
-      if(cloud.position.x>350) cloud.position.x=-350;
+      cloud.position.x+=position.x-cloudOrigin.x+step*.6;
+      cloud.position.z+=position.z-cloudOrigin.z;
+      if(cloud.position.x-position.x>350)cloud.position.x-=700;
       cloud.quaternion.copy(camera.quaternion);
     }
+    cloudOrigin.set(position.x,0,position.z);
     for(const walker of walkers) {
-      const t=walker.t+time*walker.speed;
-      const p=pointAt(t,walker.offset,0);
-      const direction=route.getTangentAt((t%1+1)%1);
+      const dx=walker.group.position.x-position.x,dz=walker.group.position.z-position.z;
+      const along=dx*Math.sin(position.heading??0)+dz*Math.cos(position.heading??0);
+      const across=dx*Math.cos(position.heading??0)-dz*Math.sin(position.heading??0);
+      const speed=position.speed??0;
+      const yielding=Math.abs(speed)>1&&along*Math.sign(speed)>-1&&Math.abs(along)<Math.min(19,3+Math.abs(speed)*1.2)&&Math.abs(across)<3.3;
+      const smooth=1-Math.exp(-step*4);
+      walker.pace+=((yielding?.18:1)-walker.pace)*smooth;
+      walker.yieldOffset+=((yielding?1.35:0)-walker.yieldOffset)*smooth;
+      walker.t+=step*walker.speed*walker.direction*walker.pace;
+      if(!route.closed&&(walker.t<0||walker.t>1))walker.direction*=-1;
+      walker.t=route.closed?(walker.t%1+1)%1:T.MathUtils.clamp(walker.t,0,1);
+      const p=pointAt(walker.t,walker.offset+Math.sign(walker.offset)*walker.yieldOffset);
+      const direction=route.getTangentAt(walker.t);
+      walker.phase+=step*walker.speed*route.getLength()*5.2*walker.pace;
       walker.group.position.copy(p);
-      walker.group.rotation.y=Math.atan2(direction.x,direction.z);
-      walker.group.position.y=.015+Math.abs(Math.sin(time*3.5+walker.phase))*.012;
+      walker.group.rotation.y=Math.atan2(direction.x,direction.z)+(walker.direction<0?Math.PI:0);
+      const swing=Math.sin(walker.phase)*walker.pace;
+      walker.group.position.y=.015+Math.abs(swing)*.012;
       for(const limb of walker.limbs) {
-        limb.leg.rotation.x=Math.sin(time*5+walker.phase)*.42*limb.side;
-        limb.arm.rotation.x=-Math.sin(time*5+walker.phase)*.33*limb.side;
+        limb.leg.rotation.x=swing*.42*limb.side;
+        limb.arm.rotation.x=-swing*.33*limb.side;
       }
     }
     animals.forEach((animal,index)=>{
-      const t=animal.t+time*.00045;
+      const progress=animal.t+time*1.5/route.getLength();
+      const back=!route.closed&&Math.floor(progress)%2===1;
+      const t=back?1-progress%1:progress%1;
       animal.group.position.copy(pointAt(t,-(highway?23:17)-index%2*3,0));
       const tangent=route.getTangentAt((t%1+1)%1);
-      animal.group.rotation.y=Math.atan2(tangent.x,tangent.z);
+      animal.group.rotation.y=Math.atan2(tangent.x,tangent.z)+(back?Math.PI:0);
       animal.legs.forEach((leg,i)=>leg.rotation.x=Math.sin(time*6+animal.phase+i*Math.PI)*.23);
       animal.tail.rotation.z=Math.sin(time*4+animal.phase)*.19;
     });
     region?.update(time,step,position);
-    batches.update();
+    batches.update(position);
     if(isRain) {
       rain.position.set(position.x,0,position.z);
       for(let i=0;i<rainPositions.length;i+=6) {
@@ -493,15 +561,15 @@ export function createPark(theme='india') {
     }
   }
 
+  const distanceToRail=createRoadIndex(railSamples);
   function collision(x,z) {
-    const distance=roadDistance(x,z);
+    if(railSamples.length&&distanceToRail(x,z)<1.03)return true;
     if(region) {
-      if(!urban&&distance<1.25&&(theme==='germany'||!region.network.atJunction(x,z))&&!region.network.atTerminus(x,z))return true;
       if(region.collision(x,z))return true;
       for(const tree of treePositions)if((tree.x-x)**2+(tree.z-z)**2<2.2)return true;
       return false;
     }
-    if(highway&&(distance<1.25||distance>roadHalfWidth-.12))return true;
+    if(highway&&roadDistance(x,z)>roadHalfWidth-.12)return true;
     for(const tree of treePositions) if((tree.x-x)**2+(tree.z-z)**2<2.2) return true;
     for(const actor of [...walkers,...animals]) {
       if((actor.group.position.x-x)**2+(actor.group.position.z-z)**2<2.3) return true;
@@ -540,5 +608,5 @@ export function createPark(theme='india') {
     root.removeFromParent();
   }
   weather(false,false);
-  return {root,route,dispose,roadDistance,onRoad:region?((x,z)=>region.network.onRoad(x,z)||!!region.interaction({x,z})):((x,z)=>roadDistance(x,z)<roadHalfWidth+.1),mapRoads:region?.mapRoads,interaction:region?.interaction,hitTraffic:region?.hitTraffic,resetTraffic:region?.resetTraffic,update,weather,spawn,collision,quality,roadHalfWidth,theme,length:route.getLength(),stats:batches.stats};
+  return {root,route,dispose,roadDistance,onRoad:region?((x,z)=>region.network.onRoad(x,z)||!!region.interaction({x,z})):((x,z)=>roadDistance(x,z)<roadHalfWidth+.1),mapRoads:region?.mapRoads,shuttleStops:region?.shuttleStops,cameraBlocked:region?.occupied,interaction:region?.interaction,hitTraffic:region?.hitTraffic,resetTraffic:region?.resetTraffic,update,weather,spawn,collision,quality,roadHalfWidth,theme,length:route.getLength(),stats:batches.stats};
 }

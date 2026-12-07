@@ -27,8 +27,8 @@ function mergeGeometry(objects) {
 
 export function batchPark(root,actors) {
   root.updateMatrixWorld(true);
-  const dynamic=new Set();
-  for(const actor of actors) actor.traverse(object=>{if(object.isMesh)dynamic.add(object);});
+  const dynamic=new Map();
+  for(const actor of actors) actor.traverse(object=>{if(object.isMesh)dynamic.set(object,actor);});
   const stationary=new Map();
   const moving=new Map();
   let original=0;
@@ -67,21 +67,39 @@ export function batchPark(root,actors) {
     // Moving pedestrians range around the track; per-batch bounds are updated below.
     batch.frustumCulled=false;
     objects.forEach((object,index)=>{object.visible=false;batch.setColorAt(index,object.material.color);});
-    root.add(batch);instances.push({batch,objects});
+    root.add(batch);instances.push({batch,objects,owners:objects.map(object=>dynamic.get(object))});
   }
   const tint=new T.Color();
-  const hiddenMatrix=new T.Matrix4().makeScale(0,0,0);
-  function update() {
-    for(const actor of actors)actor.updateMatrixWorld(true);
-    for(const {batch,objects} of instances) {
-      objects.forEach((object,index)=>{
-        let visible=true;
-        for(let parent=object.parent;parent&&parent!==root;parent=parent.parent)visible&&=parent.visible;
-        batch.setMatrixAt(index,visible?object.matrixWorld:hiddenMatrix);
-        if(object.material.emissive?.getHex())batch.setColorAt(index,tint.copy(object.material.color).multiplyScalar(1+object.material.emissiveIntensity*3));
-      });
-      if(batch.instanceColor)batch.instanceColor.needsUpdate=true;
+  const nearby=new Set();
+  const actorPosition=new T.Vector3();
+  function update(observer) {
+    nearby.clear();
+    for(const actor of actors){
+      if(!actor.visible)continue;
+      actor.updateWorldMatrix(true,false);
+      actorPosition.setFromMatrixPosition(actor.matrixWorld);
+      // The camera far plane is 900 m. Leave room for the chase camera and tall props.
+      if(observer&&(actorPosition.x-observer.x)**2+(actorPosition.z-observer.z)**2>970**2)continue;
+      nearby.add(actor);actor.updateMatrixWorld(true);
+    }
+    for(const {batch,objects,owners} of instances) {
+      let count=0;
+      for(let i=0;i<objects.length;i++) {
+        if(!nearby.has(owners[i]))continue;
+        const object=objects[i],material=object.material;
+        batch.setMatrixAt(count,object.matrixWorld);
+        tint.copy(material.color);
+        if(material.emissive?.getHex())tint.multiplyScalar(1+material.emissiveIntensity*3);
+        batch.setColorAt(count++,tint);
+      }
+      batch.count=count;
+      if(!count)continue;
+      batch.instanceMatrix.clearUpdateRanges();
+      batch.instanceMatrix.addUpdateRange(0,count*16);
       batch.instanceMatrix.needsUpdate=true;
+      batch.instanceColor.clearUpdateRanges();
+      batch.instanceColor.addUpdateRange(0,count*3);
+      batch.instanceColor.needsUpdate=true;
     }
   }
   update();

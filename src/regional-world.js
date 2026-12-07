@@ -1,3 +1,4 @@
+import {approachSpeed} from './traffic-speed.js';
 import {createRoadMonster,roadsideShelter,roadsideLandmark} from './road-encounters.js';
 import * as T from './vendor/three.module.js';
 import {createRoadNetwork} from './road-network.js';
@@ -50,7 +51,7 @@ function asphaltStrip(parent,points,width,mat,height=.036,referenceLength=1) {
 let atlas;
 function facade(region,seed) {
  if(!atlas){atlas=new T.TextureLoader().load('/assets/drive/regional-facades.jpg');atlas.colorSpace=T.SRGBColorSpace;atlas.anisotropy=4;}
- const map=atlas.clone();map.needsUpdate=true;
+ const map=atlas;
  const quadrant=({newyork:[0,.5],japan:[.5,.5],india:[0,0],germany:[.5,0]})[region];
  const material=new T.MeshStandardMaterial({map,color:[0xffffff,0xddd9d0,0xcbd0ce,0xeee7dd][seed%4],roughness:.88});
  material.onBeforeCompile=shader=>{
@@ -65,7 +66,7 @@ function facade(region,seed) {
 
 export function createRegionalWorld(root,route,profile,roadSurface,random) {
  const network=createRoadNetwork(route,profile),region=profile.region,urban=!!profile.urban;
- const obstacles=[],actors=[],signals=[],traffic=[],places=[],gates=[];
+ const obstacles=[],shuttleStops=[],actors=[],signals=[],traffic=[],places=[],gates=[];
  const sidewalk=surface(0xaaa69b),kerb=surface(0xc2bbaa),paint=surface(0xe2ddd0),glass=surface(0x233844,.2,.35);
  for(const road of network.roads) {
   asphaltStrip(root,road.points,road.halfWidth*2,roadSurface,.036,route.getLength());
@@ -93,7 +94,7 @@ export function createRegionalWorld(root,route,profile,roadSurface,random) {
   uv.needsUpdate=true;
   block(g,[width+.35,.45,depth+.35],[0,height,0],surface(0x676a68));
   block(g,[width,.75,depth+.7],[0,3.4,0],surface(region==='japan'?0x394b47:0x4e555b));
-  const p=g.position;obstacles.push({x:p.x,z:p.z,r:Math.max(width,depth)*.58});
+  registerObstacle(g,width,height,depth);
   if(region==='newyork'&&index%3===0) {
    block(g,[2,2.3,2],[0,height+1.4,0],surface(0x665e50));
    for(const x of [-.7,.7])pole(g,x,height,0,1.1);
@@ -153,6 +154,7 @@ export function createRegionalWorld(root,route,profile,roadSurface,random) {
     // Zebra crossings are part of the road geometry and can be driven over.
     for(let x=-9;x<10;x+=1.5)block(g,[.75,.01,3],[x,.055,side*10],paint).castShadow=false;
     const signal=new T.Group();signal.position.set(side*12,0,side*13);g.add(signal);
+    signal.rotation.y=side<0?Math.PI:0;
     pole(signal,0,0,0,4.6);block(signal,[.38,1.05,.3],[0,4.2,0],surface(0x24292c));
     const lamps=[];
     for(let i=0;i<3;i++) {
@@ -162,7 +164,9 @@ export function createRegionalWorld(root,route,profile,roadSurface,random) {
     signals.push({lamps,index});
    }
    if(index%2===0) {
-    const stop=oriented(junction.t+.002,17);
+    const curbT=junction.t+.002;
+    const stop=oriented(curbT,17);
+    shuttleStops.push(network.at(curbT,8.85));
     block(stop,[1.5,2.5,4],[0,1.25,0],glass);block(stop,[2,.16,4.5],[0,2.6,0],kerb);
     pole(stop,-1,0,3,3);sign(stop,region==='japan'?'バス · BUS':'BUS STOP',[0,2.8,3],1.6,'#224e62');
    }
@@ -180,6 +184,7 @@ export function createRegionalWorld(root,route,profile,roadSurface,random) {
    for(const x of [-7,7])for(const z of [-4,4])pole(service,x,0,z,4.4);
    for(const x of [-5,5])block(service,[1.1,1.8,.8],[x,.9,0],surface(0xd6d2bf));
    places.push({type:'fuel',position:service.position.clone(),radius:17});
+   shuttleStops.push(network.at(junction.t,49));
   }
  }
  // Roadside delineators give highways a useful sense of speed and scale.
@@ -255,13 +260,12 @@ export function createRegionalWorld(root,route,profile,roadSurface,random) {
   if(shelterCount++%3===0) {
    const landmark=oriented((distance+20)/length,urban?-17:-23);
    roadsideLandmark(landmark,region);
-   obstacles.push({x:landmark.position.x,z:landmark.position.z,r:3});
+   registerObstacle(landmark,5.5,5,5.5);
   }
-  obstacles.push({x:shelter.position.x,z:shelter.position.z,r:2.1});
+  registerObstacle(shelter,4.4,3.2,7.1);
  }
  let playerDistance=profile.start*length;
  const navSamples=route.getSpacedPoints(320);
- function signalRed(distance,time,direction){return urban&&network.junctions.some(j=>{const gap=(j.distance-distance)*direction;return gap>9&&gap<32&&(time+j.t*20)%26>16;});}
  function placeCar(car) {
   car.group.position.copy(network.at(car.distance/length,car.lane));
   const tangent=route.getTangentAt(car.distance/length);
@@ -293,20 +297,42 @@ export function createRegionalWorld(root,route,profile,roadSurface,random) {
     car.group.visible=true;
    }
    if(Math.abs(car.distance-playerDistance)>1350)car.distance=T.MathUtils.clamp(playerDistance+car.direction*(300+random()*800),30,length-30);
-   let blocked=signalRed(car.distance,time,car.direction);
-   const p=network.at(car.distance/length,car.lane),d=route.getTangentAt(car.distance/length).multiplyScalar(car.direction);
-   const dx=player.x-p.x,dz=player.z-p.z;
-   if(dx*d.x+dz*d.z>0&&dx*d.x+dz*d.z<12+car.velocity**2/10&&Math.abs(dx*d.z-dz*d.x)<2.8)blocked=true;
-   for(const other of traffic)if(other!==car&&other.group.visible&&other.direction===car.direction&&other.lane===car.lane) {
-    const gap=(other.distance-car.distance)*car.direction;if(gap>0&&gap<car.halfLength+other.halfLength+9+car.velocity**2/10)blocked=true;
+   let target=car.speed,clearance=Infinity;
+   const tangent=route.getTangentAt(car.distance/length);
+   const dx=player.x-car.group.position.x,dz=player.z-car.group.position.z;
+   const ahead=(dx*tangent.x+dz*tangent.z)*car.direction;
+   if(ahead>0&&Math.abs(dx*tangent.z-dz*tangent.x)<2.35) {
+    const leadSpeed=(player.speed??0)*Math.cos((player.heading??0)-car.group.rotation.y);
+    const room=ahead-car.halfLength-2.35-1.4;
+    clearance=Math.min(clearance,room);
+    target=Math.min(target,approachSpeed(room,Math.max(0,leadSpeed)));
    }
-   if(car.direction===1&&length-car.distance<60||car.direction===-1&&car.distance<60)blocked=true;
-   car.velocity=blocked?Math.max(0,car.velocity-dt*5):Math.min(car.speed,car.velocity+dt*2);
+   for(const other of traffic)if(other!==car&&other.group.visible&&other.direction===car.direction&&other.lane===car.lane) {
+    const gap=(other.distance-car.distance)*car.direction;
+    if(gap<=0)continue;
+    const room=gap-car.halfLength-other.halfLength-1.6;
+    clearance=Math.min(clearance,room);
+    target=Math.min(target,approachSpeed(room,other.velocity));
+   }
+   if(urban)for(const junction of network.junctions){
+    const gap=(junction.distance-car.distance)*car.direction-10-car.halfLength;
+    if(gap<-.1||gap>90)continue;
+    const phase=(time+junction.t*20)%26;
+    if(phase>16||(phase>13&&gap>car.velocity**2/9.6)) {
+     clearance=Math.min(clearance,gap);
+     target=Math.min(target,approachSpeed(gap));
+    }
+   }
+   const toEnd=(car.direction===1?length-car.distance:car.distance)-10;
+   target=Math.min(target,approachSpeed(toEnd));
+   const oldSpeed=car.velocity;
+   car.velocity=T.MathUtils.clamp(target,Math.max(0,oldSpeed-dt*4.8),oldSpeed+dt*2);
+   if(dt>0)car.velocity=Math.min(car.velocity,Math.max(0,clearance)/dt);
    const speed=car.velocity;
-   car.brakeMaterial.emissiveIntensity=blocked?1.2:.14;
+   car.brakeMaterial.emissiveIntensity=speed<oldSpeed-.02||target<.15?1.2:.14;
    car.distance=T.MathUtils.clamp(car.distance+speed*dt*car.direction,1,length-1);
    placeCar(car);
-   for(const wheel of car.wheels)wheel.rotateY(speed*dt/car.radius);
+   for(const wheel of car.wheels)wheel.rotateY(-speed*dt/car.radius);
   }
   destruction.update(dt);
   for(const signal of signals) {
@@ -315,8 +341,29 @@ export function createRegionalWorld(root,route,profile,roadSurface,random) {
    signal.lamps.forEach((lamp,i)=>lamp.material.color.setHex(i===active?[0xe55842,0xe7b355,0x65bb83][i]:0x242b2b));
   }
  }
+ function registerObstacle(group,width,height,depth) {
+  obstacles.push({x:group.position.x,z:group.position.z,c:Math.cos(group.rotation.y),s:Math.sin(group.rotation.y),
+   w:width/2,d:depth/2,height});
+ }
+ const obstacleCells=new Map();
+ for(const o of obstacles){
+  const radius=Math.hypot(o.w,o.d)+2;
+  for(let i=Math.floor((o.x-radius)/48);i<=Math.floor((o.x+radius)/48);i++)
+   for(let j=Math.floor((o.z-radius)/48);j<=Math.floor((o.z+radius)/48);j++){
+    const key=i+','+j;
+    if(!obstacleCells.has(key))obstacleCells.set(key,[]);
+    obstacleCells.get(key).push(o);
+   }
+ }
+ function occupied(x,z,padding=2,height=0) {
+  const cell=obstacleCells.get(Math.floor(x/48)+','+Math.floor(z/48));
+  return !!cell?.some(o=>{
+   const dx=x-o.x,dz=z-o.z;
+   return height<o.height&&Math.abs(dx*o.c-dz*o.s)<o.w+padding&&Math.abs(dx*o.s+dz*o.c)<o.d+padding;
+  });
+ }
  function collision(x,z) {
-  if(obstacles.some(o=>(o.x-x)**2+(o.z-z)**2<(o.r+1)**2))return true;
+  if(occupied(x,z,1))return true;
   const b=network.bounds;
   return x<b.minX-120||x>b.maxX+120||z<b.minZ-28||z>b.maxZ+28;
  }
@@ -347,7 +394,7 @@ export function createRegionalWorld(root,route,profile,roadSurface,random) {
  }
  resetTraffic();
  return {network,actors,update,collision,hitTraffic,resetTraffic,mapRoads:network.roads,
-  occupied:(x,z)=>obstacles.some(o=>Math.hypot(o.x-x,o.z-z)<o.r+2),
+  occupied,shuttleStops,
   interaction:player=>places.find(place=>Math.hypot(place.position.x-player.x,place.position.z-player.z)<place.radius)
  };
 }

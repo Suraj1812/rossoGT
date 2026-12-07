@@ -40,7 +40,9 @@ export function makeDriveRoute(id) {
 export function createRoadIndex(samples,cellSize=48) {
  const cells=new Map(),key=(x,z)=>x+':'+z;
  for(let i=0;i<samples.length-1;i++) {
-  const a=samples[i],b=samples[i+1],dx=b.x-a.x,dz=b.z-a.z;
+  const a=samples[i],b=samples[i+1];
+  if(!a||!b)continue; // A gap separates disconnected polylines.
+  const dx=b.x-a.x,dz=b.z-a.z;
   const segment={x:a.x,z:a.z,dx,dz,inverse:1/(dx*dx+dz*dz||1)};
   for(let x=Math.floor((Math.min(a.x,b.x)-24)/cellSize);x<=Math.floor((Math.max(a.x,b.x)+24)/cellSize);x++)
    for(let z=Math.floor((Math.min(a.z,b.z)-24)/cellSize);z<=Math.floor((Math.max(a.z,b.z)+24)/cellSize);z++){

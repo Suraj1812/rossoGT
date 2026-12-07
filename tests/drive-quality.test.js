@@ -33,3 +33,9 @@ test('manual graphics selection remains stable during slow frames',()=>{
   assert.equal(quality.label,'high');
   assert.equal(renderer.ratio,1.5);
 });
+
+test('auto quality reacts to sustained frames slower than 100 ms',()=>{
+ const {quality}=setup();
+ for(let i=0;i<90;i++)quality.sample(i*135);
+ assert.equal(quality.label,'performance');
+});

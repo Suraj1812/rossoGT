@@ -26,14 +26,39 @@ export function stepVehicle(state,input,delta,onRoad,traction=1) {
   const surfaceLimit=onRoad?topSpeed:Math.max(12,state.speed-6.5*dt);
   state.speed=Math.max(-7,Math.min(surfaceLimit,nextSpeed));
   if(Math.abs(state.speed)<.035&&throttle===0)state.speed=0;
-  const requestedYaw=state.speed/2.8*Math.tan(state.steering);
+  const requestedYaw=state.speed/(spec.wheelbase??2.8)*Math.tan(state.steering);
   // Braking and cornering share the available tyre grip.
   const longitudinalLoad=input.brake?.78:Math.min(.6,Math.abs(throttle*engineForce)/16);
   const lateralLimit=8.5*grip*Math.sqrt(1-longitudinalLoad**2)/Math.max(3,Math.abs(state.speed));
-  state.yawRate=Math.max(-lateralLimit,Math.min(lateralLimit,requestedYaw));
+  const desiredYaw=Math.max(-lateralLimit,Math.min(lateralLimit,requestedYaw));
+  const response=1-Math.exp(-dt*grip*(8+8/(1+Math.abs(state.speed)*.12)));
+  state.yawRate=Math.max(-lateralLimit,Math.min(lateralLimit,(state.yawRate??0)+(desiredYaw-(state.yawRate??0))*response));
+  if(Math.abs(state.speed)<.035)state.yawRate=0;
   state.heading+=state.yawRate*dt;
   state.x+=Math.sin(state.heading)*state.speed*dt;
   state.z+=Math.cos(state.heading)*state.speed*dt;
   state.wheelRotation+=state.speed*dt/.37;
   return state;
+}
+
+// Probe both sides of the incoming path. A shallow contact can carry the
+// tangential component along a barrier. A blocked nose loses forward speed.
+export function resolveSceneryContact(state,previous,blocked) {
+ const dx=state.x-previous.x,dz=state.z-previous.z,travel=Math.hypot(dx,dz);
+ state.x=previous.x;state.z=previous.z;
+ if(travel>.0001&&Math.abs(state.speed)>2) {
+  const incoming=Math.atan2(dx,dz),probe=Math.max(.55,travel);
+  for(let degrees=8;degrees<=40;degrees+=8)for(const sign of [-1,1]) {
+   const deflection=sign*degrees*Math.PI/180,angle=incoming+deflection;
+   const x=Math.sin(angle),z=Math.cos(angle),retained=Math.cos(deflection)*.96;
+   const endX=state.x+x*travel*retained,endZ=state.z+z*travel*retained;
+   if(blocked(state.x+x*probe,state.z+z*probe)||blocked(endX,endZ))continue;
+   state.x=endX;state.z=endZ;
+   state.heading+=deflection;
+   state.speed*=retained;
+   state.yawRate=0;
+   return;
+  }
+ }
+ state.speed=0;state.yawRate=0;
 }

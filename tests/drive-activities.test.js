@@ -23,3 +23,13 @@ for(const mode of ['sprint','shuttle','precision'])test(mode+' guides the player
  if(mode==='precision')assert.equal(activity.penalty,0);
  if(mode==='shuttle')assert.ok(activity.comfort<100);
 });
+
+test('regional shuttle uses distinct mapped stops near the player',()=>{
+ const {curve,profile}=makeDriveRoute('japan');
+ const stops=[.12,.25,.38].map(t=>curve.getPointAt(t));
+ const player={...stops[1],heading:0,speed:0};
+ const run=startActivity('shuttle',{route:curve,shuttleStops:stops},player,profile.leftHand);
+ assert.equal(run.points[0],stops[1]);
+ assert.equal(run.points[1],stops[2]);
+ assert.equal(run.radius,2.6);
+});
