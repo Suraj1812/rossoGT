@@ -38,7 +38,9 @@ export function batchPark(root,actors) {
     if(mat.transparent||mat.isShaderMaterial)return;
     original++;
     if(dynamic.has(object)) {
-      const key=object.geometry.type+JSON.stringify(object.geometry.parameters)+mat.type+mat.roughness+mat.metalness;
+      const key=object.userData.trafficPart
+        ?[object.geometry.uuid,mat.userData.trafficLamp??mat.uuid].join(':')
+        :object.geometry.type+JSON.stringify(object.geometry.parameters)+mat.type+mat.roughness+mat.metalness;
       if(!moving.has(key))moving.set(key,[]);
       moving.get(key).push(object);
     } else {
@@ -68,11 +70,14 @@ export function batchPark(root,actors) {
     root.add(batch);instances.push({batch,objects});
   }
   const tint=new T.Color();
+  const hiddenMatrix=new T.Matrix4().makeScale(0,0,0);
   function update() {
     for(const actor of actors)actor.updateMatrixWorld(true);
     for(const {batch,objects} of instances) {
       objects.forEach((object,index)=>{
-        batch.setMatrixAt(index,object.matrixWorld);
+        let visible=true;
+        for(let parent=object.parent;parent&&parent!==root;parent=parent.parent)visible&&=parent.visible;
+        batch.setMatrixAt(index,visible?object.matrixWorld:hiddenMatrix);
         if(object.material.emissive?.getHex())batch.setColorAt(index,tint.copy(object.material.color).multiplyScalar(1+object.material.emissiveIntensity*3));
       });
       if(batch.instanceColor)batch.instanceColor.needsUpdate=true;

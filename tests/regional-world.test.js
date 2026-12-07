@@ -28,3 +28,31 @@ for(const id of ['india','newyork','japan','germany'])test(id+' builds finite ge
 
  world.dispose();
 });
+
+test('vehicle impacts remove traffic once, run debris, and restore on reset',()=>{
+ const world=createPark('india');
+ try {
+  const bus=world.root.getObjectByName('traffic-bus');
+  const camera=new T.PerspectiveCamera();
+  const player={x:bus.position.x,z:bus.position.z,heading:bus.rotation.y,speed:28};
+  if(world.collision(player.x,player.z))throw Error('traffic hitbox is still a solid obstacle');
+  if(world.hitTraffic({...player,x:player.x+4})!==0)throw Error('adjacent lane triggered a crash');
+  if(world.hitTraffic(player)!==1||bus.visible||world.hitTraffic(player)!==0)throw Error('impact did not uniquely remove the bus');
+  world.update(.05,.05,player,camera);
+  const impact=world.root.getObjectByName('traffic-impact');
+  const [shards,wheels,sparks]=impact.children;
+  if(!impact.visible||shards.count!==240||wheels.count!==4||!sparks.visible)throw Error('impact effects were not created');
+  const before=new T.Matrix4(),after=new T.Matrix4();
+  shards.getMatrixAt(0,before);
+  world.update(.1,.05,player,camera);
+  shards.getMatrixAt(0,after);
+  if(before.equals(after)||!after.elements.every(Number.isFinite))throw Error('debris did not move');
+  if(!impact.children.slice(3).some(sprite=>sprite.visible))throw Error('smoke did not appear');
+  for(let i=3;i<166;i++)world.update(i*.05,.05,player,camera);
+  if(impact.visible||!bus.visible||bus.position.distanceTo(new T.Vector3(player.x,0,player.z))<150)throw Error('effects or traffic did not recover');
+  world.resetTraffic();
+  if(bus.position.distanceTo(new T.Vector3(player.x,0,player.z))>.01)throw Error('reset did not restore original traffic');
+ } finally {
+  world.dispose();
+ }
+});

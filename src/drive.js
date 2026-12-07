@@ -105,11 +105,12 @@ export function createDrive(renderer,scene,onExit) {
     ui.querySelector('[data-rain]').setAttribute('aria-pressed',String(raining));
     for(const light of headlights) light.visible=night||raining;
     renderer.toneMappingExposure=night?1.05:raining?.9:.84;
-    scene.environmentIntensity=night?.12:raining?.24:.32;
+    scene.environmentIntensity=night?.17:raining?.36:.5;
     updateCabinLighting();
   }
 
   function reset() {
+    park.resetTraffic?.();
     session=createDriveSession();
     interactionButton.hidden=true;fuelGauge.value=1;
     state={...park.spawn(),speed:0,steering:0,wheelRotation:0,spec};
@@ -460,6 +461,8 @@ export function createDrive(renderer,scene,onExit) {
           state.speed=0;
           break;
         }
+        const hits=park.hitTraffic?.(state);
+        if(hits)state.speed*=.94**hits;
       }
       const roadMotion=Math.min(Math.abs(state.speed)/20,1)*(Math.sin(state.wheelRotation*.19)*.0015+Math.sin(state.wheelRotation*.53)*.0008);
       model.rig.position.set(state.x,.025+roadMotion,state.z);

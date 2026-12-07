@@ -526,6 +526,7 @@ export function createPark(theme='india') {
     const geometries=new Set(),materials=new Set(),textures=new Set();
     root.traverse(object=>{
       if(object.geometry)geometries.add(object.geometry);
+      if(object.isInstancedMesh)object.dispose();
       const list=Array.isArray(object.material)?object.material:[object.material];
       for(const material of list)if(material) {
         materials.add(material);
@@ -539,5 +540,5 @@ export function createPark(theme='india') {
     root.removeFromParent();
   }
   weather(false,false);
-  return {root,route,dispose,roadDistance,onRoad:region?((x,z)=>region.network.onRoad(x,z)||!!region.interaction({x,z})):((x,z)=>roadDistance(x,z)<roadHalfWidth+.1),mapRoads:region?.mapRoads,interaction:region?.interaction,update,weather,spawn,collision,quality,roadHalfWidth,theme,length:route.getLength(),stats:batches.stats};
+  return {root,route,dispose,roadDistance,onRoad:region?((x,z)=>region.network.onRoad(x,z)||!!region.interaction({x,z})):((x,z)=>roadDistance(x,z)<roadHalfWidth+.1),mapRoads:region?.mapRoads,interaction:region?.interaction,hitTraffic:region?.hitTraffic,resetTraffic:region?.resetTraffic,update,weather,spawn,collision,quality,roadHalfWidth,theme,length:route.getLength(),stats:batches.stats};
 }

@@ -1,5 +1,7 @@
 import * as T from './vendor/three.module.js';
 import {createRoadNetwork} from './road-network.js';
+import {createTrafficModels} from './traffic-models.js';
+import {createTrafficDestruction} from './traffic-destruction.js';
 
 const box=new T.BoxGeometry(1,1,1);
 const cylinder=new T.CylinderGeometry(1,1,1,10);
@@ -184,34 +186,27 @@ export function createRegionalWorld(root,route,profile,roadSurface,random) {
   const g=oriented(d/length,side*12.1);
   block(g,[.13,1,.13],[0,.5,0],surface(0xe5e2d6));block(g,[.16,.2,.15],[0,.78,0],surface(0x303839));
  }
- const wheelSurface=surface(0x171c21,.98),bodyColors=[0xc1c6c4,0x465564,0x8c3a31,0x858b8e,0xe3d9b8];
+ const buildVehicle=createTrafficModels(),destruction=createTrafficDestruction(root);
+ const parkedVehicles=[];
+ const bodyColors=[0xc1c6c4,0x465564,0x8c3a31,0x858b8e,0xe3d9b8];
  function vehicle(index,parked) {
-  const g=new T.Group(),bus=region==='india'&&index%9===0,truck=!urban&&index%7===0;
-  const taxi=region==='newyork'&&index%3===0;
-  const body=surface(taxi?0xd8ac32:bus?0xa47c47:bodyColors[index%bodyColors.length],.34,.28);
-  const width=bus||truck?2.3:1.8,front=bus?4:truck?3:2.2;
-  block(g,[width,bus?1.8:.65,bus?8:truck?6:4.4],[0,bus?1.5:.73,0],body);
-  block(g,[width*.9,bus?1:.65,bus?7:truck?1.8:2.45],[0,bus?2:1.3,truck?1.8:-.25],glass);
-  if(truck)block(g,[2.3,2.5,4.1],[0,1.8,-1],surface(0x99968b,.9));
-  block(g,[width,.12,.2],[0,.47,front],surface(0x3c4246,.45,.4));
-  if(taxi)block(g,[.5,.18,.32],[0,1.83,-.2],surface(0xf2dc91));
-  const wheels=[];
-  for(const x of [-width*.51,width*.51])for(const z of [-(front-.65),front-.7]) {
-   const wheel=new T.Mesh(new T.CylinderGeometry(.34,.34,.22,16),wheelSurface);wheel.rotation.z=Math.PI/2;wheel.position.set(x,.35,z);g.add(wheel);wheels.push(wheel);
-   const hub=new T.Mesh(new T.CylinderGeometry(.19,.19,.235,12),surface(0x929b9e,.4,.6));hub.rotation.z=Math.PI/2;hub.position.copy(wheel.position);g.add(hub);
+  const bus=!parked&&(region==='india'&&index%9===0||urban&&index%11===0);
+  const truck=!parked&&!bus&&!urban&&index%7===0;
+  const taxi=region==='newyork'&&index%3===0&&!bus;
+  const car=buildVehicle(bus?'bus':truck?'truck':'car',taxi?0xd8ac32:bus?0x9c6741:bodyColors[index%bodyColors.length],taxi);
+  root.add(car.group);
+  actors.push(car.group);
+  car.velocity=0;
+  if(parked) {
+   car.group.position.copy(parked.position);
+   car.group.rotation.y=parked.heading;
+   parkedVehicles.push(car);
+   return;
   }
-  const brakeMaterial=new T.MeshStandardMaterial({color:0xa6342e,roughness:.38,emissive:0xdb3427,emissiveIntensity:.14});
-  for(const x of [-width*.34,width*.34]) {
-   block(g,[.32,.15,.03],[x,.78,front+.02],new T.MeshBasicMaterial({color:0xd6d5ba,toneMapped:false}));
-   block(g,[.28,.15,.03],[x,.78,-(bus?4:truck?3:2.2)-.02],brakeMaterial);
-  }
-  root.add(g);
-  if(parked){g.position.copy(parked.position);g.rotation.y=parked.heading;obstacles.push({x:g.position.x,z:g.position.z,r:1.9});return;}
-  actors.push(g);
   const direction=index%3===0?-1:1;
   const lane=(profile.leftHand?1:-1)*direction*(index%2?6.2:2.6);
   const distance=profile.start*length+110+index*42;
-  traffic.push({group:g,wheels,brakeMaterial,velocity:0,direction,lane,distance,speed:bus?14:truck?17:urban?10+index%4*2:23+index%6,halfLength:front});
+  traffic.push(Object.assign(car,{direction,lane,distance,respawn:0,speed:bus?14:truck?17:urban?10+index%4*2:23+index%6}));
  }
  for(let i=0;i<30;i++)vehicle(i);
  if(urban)for(const [i,j]of network.junctions.entries())if(i%3===0) {
@@ -252,10 +247,15 @@ export function createRegionalWorld(root,route,profile,roadSurface,random) {
  let playerDistance=profile.start*length;
  const navSamples=route.getSpacedPoints(320);
  function signalRed(distance,time,direction){return urban&&network.junctions.some(j=>{const gap=(j.distance-distance)*direction;return gap>9&&gap<32&&(time+j.t*20)%26>16;});}
+ function placeCar(car) {
+  car.group.position.copy(network.at(car.distance/length,car.lane));
+  const tangent=route.getTangentAt(car.distance/length);
+  car.group.rotation.y=Math.atan2(tangent.x,tangent.z)+(car.direction<0?Math.PI:0);
+ }
  function update(time,dt,player) {
   for(const rotor of rotors)rotor.rotation.z+=dt*.23;
   for(const gate of gates) {
-   const open=Math.hypot(player.x-gate.position.x,player.z-gate.position.z)<70||traffic.some(car=>car.group.position.distanceTo(gate.position)<40);
+   const open=Math.hypot(player.x-gate.position.x,player.z-gate.position.z)<70||traffic.some(car=>car.group.visible&&car.group.position.distanceTo(gate.position)<40);
    gate.angle=T.MathUtils.lerp(gate.angle,open?1.5:0,1-Math.exp(-dt*5));gate.arm.rotation.z=gate.angle;
   }
   // Reuse traffic around the current neighbourhood; no ever-growing actors.
@@ -266,12 +266,22 @@ export function createRegionalWorld(root,route,profile,roadSurface,random) {
    if(d<closest){closest=d;playerDistance=i/(navSamples.length-1)*length;}
   }
   for(const car of traffic) {
+   if(!car.group.visible) {
+    car.respawn-=dt;
+    if(car.respawn>0)continue;
+    const offset=440+random()*500;
+    const distance=playerDistance+(playerDistance+offset<length-30?offset:-offset);
+    car.distance=T.MathUtils.clamp(distance,30,length-30);
+    placeCar(car);
+    car.velocity=0;
+    car.group.visible=true;
+   }
    if(Math.abs(car.distance-playerDistance)>1350)car.distance=T.MathUtils.clamp(playerDistance+car.direction*(300+random()*800),30,length-30);
    let blocked=signalRed(car.distance,time,car.direction);
    const p=network.at(car.distance/length,car.lane),d=route.getTangentAt(car.distance/length).multiplyScalar(car.direction);
    const dx=player.x-p.x,dz=player.z-p.z;
    if(dx*d.x+dz*d.z>0&&dx*d.x+dz*d.z<12+car.velocity**2/10&&Math.abs(dx*d.z-dz*d.x)<2.8)blocked=true;
-   for(const other of traffic)if(other!==car&&other.direction===car.direction&&other.lane===car.lane) {
+   for(const other of traffic)if(other!==car&&other.group.visible&&other.direction===car.direction&&other.lane===car.lane) {
     const gap=(other.distance-car.distance)*car.direction;if(gap>0&&gap<car.halfLength+other.halfLength+9+car.velocity**2/10)blocked=true;
    }
    if(car.direction===1&&length-car.distance<60||car.direction===-1&&car.distance<60)blocked=true;
@@ -279,11 +289,10 @@ export function createRegionalWorld(root,route,profile,roadSurface,random) {
    const speed=car.velocity;
    car.brakeMaterial.emissiveIntensity=blocked?1.2:.14;
    car.distance=T.MathUtils.clamp(car.distance+speed*dt*car.direction,1,length-1);
-   car.group.position.copy(network.at(car.distance/length,car.lane));
-   const tangent=route.getTangentAt(car.distance/length);
-   car.group.rotation.y=Math.atan2(tangent.x,tangent.z)+(car.direction<0?Math.PI:0);
-   for(const wheel of car.wheels)wheel.rotateY(speed*dt/.34);
+   placeCar(car);
+   for(const wheel of car.wheels)wheel.rotateY(speed*dt/car.radius);
   }
+  destruction.update(dt);
   for(const signal of signals) {
    const phase=(time+network.junctions[signal.index].t*20)%26;
    const active=phase>16?0:phase>13?1:2;
@@ -292,16 +301,49 @@ export function createRegionalWorld(root,route,profile,roadSurface,random) {
  }
  function collision(x,z) {
   if(obstacles.some(o=>(o.x-x)**2+(o.z-z)**2<(o.r+1)**2))return true;
-  if(traffic.some(car=>{
-   const p=car.group.position,d=car.group.rotation.y;
-   const dx=x-p.x,dz=z-p.z;
-   return Math.abs(dx*Math.cos(d)-dz*Math.sin(d))<1.65&&Math.abs(dx*Math.sin(d)+dz*Math.cos(d))<car.halfLength+1.6;
-  }))return true;
   const b=network.bounds;
   return x<b.minX-120||x>b.maxX+120||z<b.minZ-28||z>b.maxZ+28;
  }
- return {network,actors,update,collision,mapRoads:network.roads,
+ function hitTraffic(player) {
+  let hits=0;
+  for(const car of traffic)hits+=hit(car,player);
+  for(const car of parkedVehicles)hits+=hit(car,player);
+  return hits;
+ }
+ function hit(car,player) {
+  if(!car.group.visible)return 0;
+  const {x,z}=car.group.position,dx=player.x-x,dz=player.z-z;
+  if(dx*dx+dz*dz>64||!overlaps(car,player,dx,dz))return 0;
+  car.group.visible=false;
+  car.respawn=8;
+  destruction.explode(car,player);
+  return 1;
+ }
+ function resetTraffic() {
+  destruction.reset();
+  for(const [i,car] of traffic.entries()) {
+   car.group.visible=true;
+   car.distance=profile.start*length+110+i*42;
+   car.velocity=car.respawn=0;
+   placeCar(car);
+  }
+  for(const car of parkedVehicles)car.group.visible=true;
+ }
+ resetTraffic();
+ return {network,actors,update,collision,hitTraffic,resetTraffic,mapRoads:network.roads,
   occupied:(x,z)=>obstacles.some(o=>Math.hypot(o.x-x,o.z-z)<o.r+2),
   interaction:player=>places.find(place=>Math.hypot(place.position.x-player.x,place.position.z-player.z)<place.radius)
  };
+}
+
+// Separating-axis test for the player and traffic footprints.
+function overlaps(car,player,dx,dz) {
+ const a=car.group.rotation.y,b=player.heading;
+ const sin=Math.sin(b-a),cos=Math.cos(b-a);
+ const s=Math.abs(sin),c=Math.abs(cos);
+ const width=player.halfWidth??1,length=player.halfLength??2.35;
+ return Math.abs(dx*Math.cos(a)-dz*Math.sin(a))<=car.halfWidth+width*c+length*s
+  &&Math.abs(dx*Math.sin(a)+dz*Math.cos(a))<=car.halfLength+width*s+length*c
+  &&Math.abs(dx*Math.cos(b)-dz*Math.sin(b))<=width+car.halfWidth*c+car.halfLength*s
+  &&Math.abs(dx*Math.sin(b)+dz*Math.cos(b))<=length+car.halfWidth*s+car.halfLength*c;
 }
