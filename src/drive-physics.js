@@ -22,10 +22,14 @@ export function stepVehicle(state,input,delta,onRoad,traction=1) {
   if(input.brake) {
     nextSpeed=Math.sign(nextSpeed)*Math.max(0,Math.abs(nextSpeed)-13.5*grip*dt);
   } else if(throttle===0&&direction!==0&&Math.sign(nextSpeed)!==direction)nextSpeed=0;
-  state.speed=Math.max(-7,Math.min(onRoad?topSpeed:12,nextSpeed));
+  // Scrub speed progressively when a fast car crosses the verge.
+  const surfaceLimit=onRoad?topSpeed:Math.max(12,state.speed-6.5*dt);
+  state.speed=Math.max(-7,Math.min(surfaceLimit,nextSpeed));
   if(Math.abs(state.speed)<.035&&throttle===0)state.speed=0;
   const requestedYaw=state.speed/2.8*Math.tan(state.steering);
-  const lateralLimit=8.5*grip/Math.max(3,Math.abs(state.speed));
+  // Braking and cornering share the available tyre grip.
+  const longitudinalLoad=input.brake?.78:Math.min(.6,Math.abs(throttle*engineForce)/16);
+  const lateralLimit=8.5*grip*Math.sqrt(1-longitudinalLoad**2)/Math.max(3,Math.abs(state.speed));
   state.yawRate=Math.max(-lateralLimit,Math.min(lateralLimit,requestedYaw));
   state.heading+=state.yawRate*dt;
   state.x+=Math.sin(state.heading)*state.speed*dt;

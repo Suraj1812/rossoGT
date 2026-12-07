@@ -1,3 +1,4 @@
+import {createRoadMonster,roadsideShelter,roadsideLandmark} from './road-encounters.js';
 import * as T from './vendor/three.module.js';
 import {createRoadNetwork} from './road-network.js';
 import {createTrafficModels} from './traffic-models.js';
@@ -244,6 +245,20 @@ export function createRegionalWorld(root,route,profile,roadSurface,random) {
   places.push({type:'fuel',position:g.position.clone(),radius:12});
  }
 
+ const monster=createRoadMonster(root,route,network,profile);
+ actors.push(monster.rig);
+ let shelterCount=0;
+ for(let distance=profile.start*length+65;distance<length-60;distance+=urban?510:950) {
+  if(network.junctions.some(j=>Math.abs(j.distance-distance)<38))continue;
+  const shelter=oriented(distance/length,urban?17:20);
+  roadsideShelter(shelter,region);
+  if(shelterCount++%3===0) {
+   const landmark=oriented((distance+20)/length,urban?-17:-23);
+   roadsideLandmark(landmark,region);
+   obstacles.push({x:landmark.position.x,z:landmark.position.z,r:3});
+  }
+  obstacles.push({x:shelter.position.x,z:shelter.position.z,r:2.1});
+ }
  let playerDistance=profile.start*length;
  const navSamples=route.getSpacedPoints(320);
  function signalRed(distance,time,direction){return urban&&network.junctions.some(j=>{const gap=(j.distance-distance)*direction;return gap>9&&gap<32&&(time+j.t*20)%26>16;});}
@@ -265,6 +280,7 @@ export function createRegionalWorld(root,route,profile,roadSurface,random) {
    const p=navSamples[i],d=(p.x-player.x)**2+(p.z-player.z)**2;
    if(d<closest){closest=d;playerDistance=i/(navSamples.length-1)*length;}
   }
+  monster.update(dt,playerDistance);
   for(const car of traffic) {
    if(!car.group.visible) {
     car.respawn-=dt;

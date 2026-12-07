@@ -324,3 +324,7 @@ h1[data-vehicle="lamborghini"] { font-size:clamp(36px,8.5vmin,93px); }
 .drive-interaction { position:absolute;left:50%;bottom:100px;transform:translateX(-50%);pointer-events:auto; }
 .speedometer { position:relative; }
 .speedometer [data-fuel] { position:absolute;right:9px;top:9px;width:30px;height:4px;accent-color:#c6b58c;opacity:.8; }
+
+.drive-activity { position:absolute;top:72px;left:max(14px,env(safe-area-inset-left));max-width:calc(100% - 158px);color:#f5efe4;font:600 13px/1.4 system-ui; }
+.drive-activity select { pointer-events:auto;color:#f5efe4;background:#1c262c;border:1px solid #738087;border-radius:6px;padding:6px;max-width:100%;font:inherit; }
+.drive-activity output:not(:empty) { display:block;margin-top:4px;padding:4px 7px;background:#172127df;border-radius:4px; }

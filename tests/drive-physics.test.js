@@ -84,3 +84,9 @@ test('all four cars can reach their own top speed on the Red Rock straight',()=>
     });
   }
 });
+
+test('a high-speed verge crossing slows the car progressively',()=>{
+ const state={...parked(),speed:42};
+ stepVehicle(state,input(),1/60,false);
+ assert.ok(state.speed>41&&state.speed<42);
+});

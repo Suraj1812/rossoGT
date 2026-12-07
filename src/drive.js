@@ -1,6 +1,7 @@
 import * as T from './vendor/three.module.js';
 import {createPark} from './park.js';
 import {createDriveAudio} from './drive-audio.js';
+import {startActivity,advanceActivity} from './drive-activities.js';
 import {stepVehicle} from './drive-physics.js';
 import {driveSpecs,readPowertrain} from './drive-specs.js';
 import {createDriver} from './driver.js';
@@ -69,6 +70,32 @@ export function createDrive(renderer,scene,onExit) {
   const contact=new T.Mesh(new T.PlaneGeometry(3.4,6.1),new T.MeshBasicMaterial({map:new T.CanvasTexture(contactCanvas),transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));
   contact.rotation.x=-Math.PI/2;contact.position.y=.003;
 
+  const activitySelect=ui.querySelector('[data-activity]'),objective=ui.querySelector('[data-objective]');
+  const waypoint=new T.Group();
+  const beacon=new T.MeshBasicMaterial({color:0xffc45c,transparent:true,opacity:.72,depthWrite:false,side:T.DoubleSide});
+  const ring=new T.Mesh(new T.RingGeometry(.91,1,48),beacon);
+  ring.rotation.x=-Math.PI/2;waypoint.add(ring);
+  for(const side of [-1,1]){
+    const post=new T.Mesh(new T.CylinderGeometry(.10,.10,2.5,8),beacon);
+    post.position.set(side,1.25,0);waypoint.add(post);
+  }
+  let activity=null;
+  function showWaypoint() {
+    waypoint.visible=!!activity&&!activity.complete;
+    if(!waypoint.visible)return;
+    const point=activity.points[activity.index];
+    waypoint.position.set(point.x,.12,point.z);
+    ring.scale.setScalar(activity.radius);
+    waypoint.children[1].position.x=-activity.radius;
+    waypoint.children[2].position.x=activity.radius;
+  }
+  activitySelect.addEventListener('change',()=>{
+    clearControls();
+    activity=startActivity(activitySelect.value,park,state,driveRoutes[park.theme]?.leftHand);
+    objective.textContent='';
+    showWaypoint();
+    document.querySelector('#car').focus({preventScroll:true});
+  });
   function clearControls() {
     analogSteering=0;
     const thumb=ui.querySelector('[data-steering-pad] span');
@@ -110,6 +137,7 @@ export function createDrive(renderer,scene,onExit) {
   }
 
   function reset() {
+    activity=null;activitySelect.value="";objective.textContent="";park.root.add(waypoint);showWaypoint();
     park.resetTraffic?.();
     session=createDriveSession();
     interactionButton.hidden=true;fuelGauge.value=1;
@@ -302,7 +330,7 @@ export function createDrive(renderer,scene,onExit) {
     const index=themes.indexOf(name);if(!driveRoutes[name]||!running)return;
     if(!worlds.has(name)) {
       // Retain one detailed destination, not four complete GPU worlds.
-      park.root.visible=false;park.dispose();worlds.clear();
+      waypoint.removeFromParent();park.root.visible=false;park.dispose();worlds.clear();
       const world=createPark(name);world.root.visible=false;scene.add(world.root);worlds.set(name,world);
     }
     if(index>=0)themeIndex=index;park.root.visible=false;park=worlds.get(name);park.root.visible=true;
@@ -352,7 +380,7 @@ export function createDrive(renderer,scene,onExit) {
     for(const name of ['pointerup','pointercancel','lostpointercapture']) button.addEventListener(name,release);
   }
   window.addEventListener('keydown',event=>{
-    if(!running) return;
+    if(!running||event.target===activitySelect) return;
     if(!routePanel.hidden||!settingsPanel.hidden){if(event.code==='Escape'){event.preventDefault();closePanels();}return;}
     if(paused&&event.code!=='Escape')return;
     if(event.code==='Space'&&event.target instanceof HTMLButtonElement)return;
@@ -449,6 +477,7 @@ export function createDrive(renderer,scene,onExit) {
       }
       fuelGauge.value=session.fuel;fuelGauge.setAttribute('aria-valuetext',Math.round(session.fuel*100)+' percent');
       const speedBefore=state.speed;
+      let impact=false;
       // Check guardrails in substeps, including at 420 km/h on a slow frame.
       const steps=Math.max(1,Math.ceil(Math.abs(state.speed)*delta/.65));
       for(let step=0;step<steps;step++) {
@@ -458,11 +487,12 @@ export function createDrive(renderer,scene,onExit) {
         if(park.collision(state.x,state.z)) {
           state.x=previousPosition.x;
           state.z=previousPosition.z;
+          impact=Math.abs(state.speed)>1;
           state.speed=0;
           break;
         }
         const hits=park.hitTraffic?.(state);
-        if(hits)state.speed*=.94**hits;
+        if(hits){impact=true;state.speed*=.94**hits;}
       }
       const roadMotion=Math.min(Math.abs(state.speed)/20,1)*(Math.sin(state.wheelRotation*.19)*.0015+Math.sin(state.wheelRotation*.53)*.0008);
       model.rig.position.set(state.x,.025+roadMotion,state.z);
@@ -480,7 +510,13 @@ export function createDrive(renderer,scene,onExit) {
       model.rig.updateMatrixWorld(true);
       positionCamera(delta);
       park.update(elapsed,delta,state,camera);
-      minimap.update(now,state);
+      if(activity&&!activity.complete){
+        advanceActivity(activity,state,delta,acceleration,impact);
+        objective.textContent=activity.message;
+        showWaypoint();
+        if(activity.complete)activitySelect.value='';
+      }
+      minimap.update(now,state,false,waypoint.visible?waypoint.position:null);
       const {gear,revs}=readPowertrain(state.speed,controls.forward,spec);
       const speed=Math.round(Math.abs(state.speed)*3.6);
       updateCabin(steeringTurn(),{speed,gear,revs,brake:controls.brake});

@@ -47,6 +47,13 @@
       <button type="button" data-reset aria-label="Reset car"></button>
     </div>
     <button class="drive-interaction" type="button" data-interaction hidden aria-label="Interact"></button>
+    <div class="drive-activity">
+      <select data-activity aria-label="Driving activity">
+        <option value="">Free drive</option><option value="sprint">Checkpoint sprint</option>
+        <option value="shuttle">Passenger shuttle</option><option value="precision">Precision stops</option>
+      </select>
+      <output data-objective aria-live="off"></output>
+    </div>
     <canvas class="drive-map" data-drive-map aria-label="Route map with your car position"></canvas>
     <div class="drive-bottom">
       <div class="speedometer">
