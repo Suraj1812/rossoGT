@@ -1,3 +1,4 @@
+import {createDriveSky,setSkyWeather} from './drive-sky.js';
 import {createTyreTrail} from './tyre-trail.js';
 import {createSuspension,stepSuspension} from './drive-suspension.js';
 import * as T from './vendor/three.module.js';
@@ -48,7 +49,7 @@ export function createDrive(renderer,scene,onExit) {
   let elapsed=0;
   let previous;
   let saved;
-  let environment;
+  const environments=new Map();
   let quality;
   let minimap;
   const themes=Object.keys(driveRoutes).filter(id=>!driveRoutes[id].legacy);
@@ -125,21 +126,38 @@ export function createDrive(renderer,scene,onExit) {
     ui.querySelector('[data-cabin-light]').setAttribute('aria-pressed',String(readingLight));
   }
 
+  function redrawPausedFrame(){pausedFrameDrawn=false;}
+
   function updateWeather() {
     if(!park || !running) return;
+    redrawPausedFrame();
     scene.fog=park.weather(night,raining);
-    scene.background=night?new T.Color(0x07101f):null;
+    scene.background=null;
+    const weatherKey=night?'night':raining?'rain':'day';
+    if(!environments.has(weatherKey)) {
+      const capture=new T.Scene();
+      const sky=createDriveSky(park.daylight);
+      setSkyWeather(sky,night,raining);
+      capture.add(sky);
+      const generator=new T.PMREMGenerator(renderer);
+      environments.set(weatherKey,generator.fromScene(capture,.018,.1,2000));
+      generator.dispose();
+      sky.geometry.dispose();
+      sky.material.dispose();
+    }
+    scene.environment=environments.get(weatherKey).texture;
     ui.querySelector('[data-day]').setAttribute('aria-pressed',String(night));
     setDriveIcon(ui.querySelector('[data-day]'),night?'moon':'sun',night?'Switch to daylight':'Switch to night');
     ui.querySelector('[data-rain]').setAttribute('aria-pressed',String(raining));
     for(const light of headlights) light.visible=night||raining;
     renderer.toneMappingExposure=night?1.05:raining?.9:.84;
-    scene.environmentIntensity=night?.17:raining?.36:.5;
+    scene.environmentIntensity=night?.24:raining?.74:.69;
     setBrakeLights(brakeLights,true);
     updateCabinLighting();
   }
 
   function reset() {
+    redrawPausedFrame();
     activity=null;activitySelect.value="";objective.textContent="";tyreTrail.reset();park.root.add(waypoint,contact,tyreTrail.mesh);showWaypoint();
     park.resetTraffic?.();
     session=createDriveSession();
@@ -169,7 +187,7 @@ export function createDrive(renderer,scene,onExit) {
   function begin(vehicle,{id,name}) {
     audio.start().catch(error=>console.warn('Audio unavailable',error));
     if(!park) {
-      park=createPark(themes[themeIndex]);worlds.set(themes[themeIndex],park);
+      park=createPark(themes[themeIndex],redrawPausedFrame);worlds.set(themes[themeIndex],park);
       park.root.visible=false;
       scene.add(park.root);
       quality=createDriveQuality(renderer,park,ui.querySelector('[data-quality]'));
@@ -182,25 +200,6 @@ export function createDrive(renderer,scene,onExit) {
       lights:scene.children.filter(child=>child.isLight).map(light=>[light,light.visible])
     };
     for(const [light] of saved.lights) light.visible=false;
-    scene.environmentIntensity=.7;
-    if(!environment) {
-      const capture=new T.Scene();
-      const captureSky=park.root.children.find(child=>child.isSky)?.clone();
-      if(captureSky) capture.add(captureSky);
-      const reflectionGround=new T.Mesh(
-        new T.PlaneGeometry(4000,4000),
-        new T.MeshBasicMaterial({color:0x494642})
-      );
-      reflectionGround.rotation.x=-Math.PI/2;
-      reflectionGround.position.y=-1;
-      capture.add(reflectionGround);
-      const generator=new T.PMREMGenerator(renderer);
-      environment=generator.fromScene(capture,.04,.1,2000);
-      generator.dispose();
-      reflectionGround.geometry.dispose();
-      reflectionGround.material.dispose();
-    }
-    scene.environment=environment.texture;
     renderer.shadowMap.enabled=true;
     renderer.shadowMap.type=T.PCFSoftShadowMap;
     model=vehicle;
@@ -337,7 +336,7 @@ export function createDrive(renderer,scene,onExit) {
     if(!worlds.has(name)) {
       // Retain one detailed destination, not four complete GPU worlds.
       tyreTrail.mesh.removeFromParent();contact.removeFromParent();waypoint.removeFromParent();park.root.visible=false;park.dispose();worlds.clear();
-      const world=createPark(name);world.root.visible=false;scene.add(world.root);worlds.set(name,world);
+      const world=createPark(name,redrawPausedFrame);world.root.visible=false;scene.add(world.root);worlds.set(name,world);
     }
     if(index>=0)themeIndex=index;park.root.visible=false;park=worlds.get(name);park.root.visible=true;
     quality.setPark(park);minimap=createDriveMap(ui.querySelector('[data-drive-map]'),park.route,park.mapRoads);

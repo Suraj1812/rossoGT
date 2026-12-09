@@ -1,5 +1,6 @@
 import * as T from './vendor/three.module.js';
-import {Sky} from './vendor/Sky.js';
+import {createDriveSky,setSkyWeather} from './drive-sky.js';
+import {createAsphalt,createVerge} from './drive-surfaces.js';
 import {batchPark} from './scene-batching.js';
 import {makeDriveRoute,createRoadIndex} from './drive-routes.js';
 import {createRegionalWorld} from './regional-world.js';
@@ -35,17 +36,17 @@ function canvasTexture(size,paint) {
   texture.colorSpace = T.SRGBColorSpace;
   return texture;
 }
-function loadTexture(file,repeat,color=true) {
-  const texture = new T.TextureLoader().load(new URL('./assets/drive/'+file,import.meta.url).href);
-  texture.colorSpace = color?T.SRGBColorSpace:T.NoColorSpace;
-  texture.wrapS = texture.wrapT = T.RepeatWrapping;
-  texture.repeat.set(...repeat);
-  texture.anisotropy = 8;
-  texture.userData.asset = file;
-  return texture;
-}
-
-export function createPark(theme='india') {
+export function createPark(theme='india',onTexturesReady) {
+  const loader=new T.TextureLoader(new T.LoadingManager(onTexturesReady));
+  function loadTexture(file,repeat,color=true) {
+    const texture=loader.load('/assets/drive/'+file);
+    texture.colorSpace=color?T.SRGBColorSpace:T.NoColorSpace;
+    texture.wrapS=texture.wrapT=T.RepeatWrapping;
+    texture.repeat.set(...repeat);
+    texture.anisotropy=8;
+    texture.userData.asset=file;
+    return texture;
+  }
   const highway=theme!=='park';
   const regional=['india','newyork','japan','germany'].includes(theme);
   const urban=theme==='newyork'||theme==='japan';
@@ -58,29 +59,13 @@ export function createPark(theme='india') {
   const {curve:route,profile}=makeDriveRoute(theme);
   const samples=route.getSpacedPoints(segments);
   const roadDistance=createRoadIndex(samples);
-  const roadSurface = new T.MeshStandardMaterial({
-    map:loadTexture('asphalt.jpg',[1,85*scale]),color:0x878c91,roughness:.9,metalness:.02
-  });
+  const asphalt=createAsphalt(loadTexture('asphalt.jpg',[1,1]),loadTexture('asphalt-normal.jpg',[1,1],false));
+  const roadSurface=asphalt.material;
   const grassSurface = new T.MeshStandardMaterial({
     map:loadTexture(desert?'sand.jpg':'grass.jpg',[72*scale,72*scale]),color:desert?0xe7cfac:0x95ab6f,roughness:.98
   });
-  roadSurface.normalMap=loadTexture('asphalt-normal.jpg',[1,85*scale],false);
-  roadSurface.normalScale.set(.4,.4);
   grassSurface.normalMap=loadTexture(desert?'sand-normal.jpg':'grass-normal.jpg',[72*scale,72*scale],false);
   grassSurface.normalScale.set(.65,.65);
-  // Low-frequency surface variation sits underneath the asphalt grain.
-  const patchSize=128,roughnessData=new Uint8Array(patchSize*patchSize*4);
-  for(let y=0;y<patchSize;y++)for(let x=0;x<patchSize;x++) {
-    const u=x*2*Math.PI/patchSize,v=y*2*Math.PI/patchSize;
-    const patches=Math.sin(u+Math.sin(v*2))*.46+Math.cos(v*3-u)*.31+Math.sin(4*u+v)*.23;
-    const value=Math.round(196+54*patches);
-    roughnessData.set([value,value,value,255],(y*patchSize+x)*4);
-  }
-  const patches=new T.DataTexture(roughnessData,patchSize,patchSize);
-  patches.wrapS=patches.wrapT=T.RepeatWrapping;
-  patches.magFilter=T.LinearFilter;patches.minFilter=T.LinearMipmapLinearFilter;
-  patches.generateMipmaps=true;patches.repeat.set(2,route.getLength()/22);patches.needsUpdate=true;
-  roadSurface.roughnessMap=patches;
   const terrain=new T.PlaneGeometry(700*scale,700*scale,80,80);
   const terrainPositions=terrain.attributes.position;
   for(let i=0;i<terrainPositions.count;i++) {
@@ -91,7 +76,7 @@ export function createPark(theme='india') {
   terrain.computeVertexNormals();
   const ground = mesh(root,terrain,grassSurface,[0,-.025,0]);
   ground.rotation.x = -Math.PI/2;
-  const paving = material(0x9e9a8b,.96);
+  const paving = createVerge(urban?0xa6a298:0x817a6a,urban?'concrete':'gravel');
   const curb = material(0xbbb7ab,.82);
   const paint = material(0xe3ddbd,.88);
   const steel = material(0x353a3b,.42,.75);
@@ -103,13 +88,14 @@ export function createPark(theme='india') {
     const tangent = route.getTangentAt(progress);
     return position.add(new T.Vector3(tangent.z,0,-tangent.x).multiplyScalar(offset)).setY(height);
   }
-  function ribbon(offset,width,height,surface) {
+  function ribbon(offset,width,height,surface,{lift=0,cutouts=[]}={}) {
     const points = [], uv = [], indices = [];
+    const length=route.getLength();
     for(let i=0;i<=segments;i++) {
       const t = i/segments;
-      for(const side of [-1,1]) points.push(...pointAt(t,offset+side*width/2,height).toArray());
-      uv.push(0,t,1,t);
-      if(i<segments) {
+      for(const side of [-1,1]) points.push(...pointAt(t,offset+side*width/2,height+(side*offset>0?lift:0)).toArray());
+      uv.push(0,t*length,width,t*length);
+      if(i<segments&&!cutouts.some(junction=>Math.abs(junction.distance-(i+.5)*length/segments)<7)) {
         const a=i*2;
         indices.push(a,a+2,a+1,a+1,a+2,a+3);
       }
@@ -124,13 +110,20 @@ export function createPark(theme='india') {
     return object;
   }
   ribbon(0,roadHalfWidth*2,.02,roadSurface);
+  const region=regional?createRegionalWorld(root,route,profile,roadSurface,random,loader):null;
+  const crossings=urban?region.network.junctions:[];
   for(const side of [-1,1]) {
-    if(!regional)ribbon(side*(roadHalfWidth+.18),.34,.10,curb);
-    ribbon(side*(roadHalfWidth+(urban?2.6:highway?3.35:2.85)),urban?5.2:highway?2:4.6,.015,paving);
+    if(urban) {
+      ribbon(side*(roadHalfWidth+.13),.26,.024,curb,{lift:.115,cutouts:crossings});
+      ribbon(side*(roadHalfWidth+2.05),3.6,.139,paving,{cutouts:crossings});
+      ribbon(side*(roadHalfWidth+4.0),.30,.018,paving,{lift:.121,cutouts:crossings});
+    } else {
+      if(!regional)ribbon(side*(roadHalfWidth+.18),.34,.10,curb);
+      ribbon(side*(roadHalfWidth+1.65),3.3,.013,paving);
+    }
     ribbon(side*(roadHalfWidth-.62),.095,.027,paint);
     if(highway)ribbon(side*.60,.11,.03,paint);
   }
-  const region=regional?createRegionalWorld(root,route,profile,roadSurface,random):null;
   const dashCount=Math.round(route.getLength()/(highway?13:5));
   const offsets=highway?[-4.1,4.1]:[0];
   // Bounded strips keep offscreen lane markings out of each frame.
@@ -425,11 +418,11 @@ export function createPark(theme='india') {
     for(const x of [-1.24,1.24])mesh(sign,new T.BoxGeometry(.09,2,.09),steel,[x,1,0]);
     root.add(sign);
   }
-  const sky = new Sky();sky.scale.setScalar(highway?20000:1200);sky.frustumCulled=false;root.add(sky);
-  const skyUniforms=sky.material.uniforms;
-  skyUniforms.turbidity.value=3.4;skyUniforms.rayleigh.value=2.1;
-  skyUniforms.mieCoefficient.value=.006;skyUniforms.mieDirectionalG.value=.83;
-  const sun=new T.DirectionalLight(0xfff0d7,3.1);sun.position.set(65,coast?55:95,-70);
+  // Keep the light, reflected sky and visible solar disc on the same bearing.
+  const daylight=new T.Vector3(-24,24,117);
+  const moonlight=new T.Vector3(-55,69,101);
+  const sky=createDriveSky(daylight);root.add(sky);
+  const sun=new T.DirectionalLight(0xffeed4,2.5);sun.position.copy(daylight);
   sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);
   sun.shadow.camera.left=-42;sun.shadow.camera.right=42;sun.shadow.camera.top=42;sun.shadow.camera.bottom=-42;
   sun.shadow.camera.near=.1;sun.shadow.camera.far=220;sun.shadow.bias=-.00025;sun.shadow.normalBias=.055;
@@ -445,23 +438,6 @@ export function createPark(theme='india') {
   }
   starsGeometry.setAttribute('position',new T.Float32BufferAttribute(starPositions,3));
   const stars=new T.Points(starsGeometry,new T.PointsMaterial({color:0xdce8fc,size:1.5,sizeAttenuation:true}));root.add(stars);
-  const cloudMap=canvasTexture(256,(ctx,size)=>{
-    ctx.clearRect(0,0,size,size);
-    for(let i=0;i<34;i++) {
-      const x=50+random()*155,y=90+random()*65,r=20+random()*40;
-      const gradient=ctx.createRadialGradient(x,y,0,x,y,r);
-      gradient.addColorStop(0,'rgba(255,255,255,.35)');gradient.addColorStop(.6,'rgba(245,249,255,.15)');gradient.addColorStop(1,'rgba(255,255,255,0)');
-      ctx.fillStyle=gradient;ctx.fillRect(x-r,y-r,r*2,r*2);
-    }
-  });
-  const clouds=[];
-  const cloudMaterial=new T.MeshBasicMaterial({map:cloudMap,transparent:true,opacity:.7,depthWrite:false,side:T.DoubleSide,fog:false});
-  for(let i=0;i<22;i++) {
-    const cloud=mesh(root,new T.PlaneGeometry(100+random()*80,55+random()*45),cloudMaterial,[(random()-.5)*650,110+random()*65,(random()-.5)*650]);
-    cloud.castShadow=false;cloud.rotation.y=random()*6;
-    clouds.push(cloud);
-  }
-
   const rainGeometry=new T.BufferGeometry();
   const rainPositions=new Float32Array(2300*6);
   for(let i=0;i<2300;i++) {
@@ -475,46 +451,36 @@ export function createPark(theme='india') {
   let isNight=false,isRain=false;
   function weather(night,raining) {
     isNight=night;isRain=raining;
-    sky.visible=!night;moon.visible=stars.visible=night;
+    moon.visible=stars.visible=night;
+    setSkyWeather(sky,night,raining);
     rain.visible=raining;lampPools.visible=night;lampPools.material.opacity=raining?.66:.46;
-    roadSurface.normalScale.setScalar(raining?.24:.46);
-    skyUniforms.sunPosition.value.set(65,coast?55:95,-70).normalize();
-    skyUniforms.turbidity.value=raining?18:3.4;
+    asphalt.setRain(raining);
     sun.color.setHex(night?0x93b3ec:0xffeed4);
-    sun.intensity=night?.32:raining?1.1:2.5;
+    sun.intensity=night?.32:raining?.72:2.65;
     ambient.intensity=night?.32:raining?.85:1.0;
     ambient.color.setHex(night?0x7492bc:raining?0x9ba8b4:0xc7d7ea);
-    cloudMaterial.color.setHex(raining?0x6e7b89:0xffffff);
-    cloudMaterial.opacity=night?.14:raining?.94:.7;
-    roadSurface.roughness=raining?.25:.9;
-    roadSurface.metalness=.02;
-    return new T.FogExp2(night?0x0d1726:raining?0x88949c:0xb4c9d8,raining?.006:night?.0033:.0018);
+    return new T.FogExp2(night?0x0d1726:raining?0x88949c:0xa6b9c5,raining?.006:night?.0033:.0018);
   }
 
-  const cloudOrigin=new T.Vector3();
-  const sunDirection=new T.Vector3(65,coast?55:95,-70);
-  const shadowRight=new T.Vector3().crossVectors(up,sunDirection).normalize();
-  const shadowUp=new T.Vector3().crossVectors(sunDirection,shadowRight).normalize();
+  const shadowRight=new T.Vector3(),shadowUp=new T.Vector3();
+  const shadowAxes=[shadowRight,shadowUp];
   function update(time,delta,position,camera) {
     const step=Math.min(delta,.05);
+    const sunDirection=isNight?moonlight:daylight;
+    shadowRight.crossVectors(up,sunDirection).normalize();
+    shadowUp.crossVectors(sunDirection,shadowRight).normalize();
     sun.target.position.set(position.x,0,position.z);
     const aim=sun.target.position,texel=84/sun.shadow.mapSize.x;
     // Snap the light-space projection so stationary surfaces keep stable shadows.
-    for(const axis of [shadowRight,shadowUp]){
+    for(const axis of shadowAxes){
       const projected=aim.dot(axis);
       aim.addScaledVector(axis,Math.round(projected/texel)*texel-projected);
     }
     sun.position.copy(aim).add(sunDirection);
-    sky.position.set(position.x,0,position.z);
-    moon.position.set(position.x-190,240,position.z+350);
+    sky.position.copy(camera.position);
+    sky.material.uniforms.cloudTime.value=time*.008;
+    moon.position.copy(moonlight).multiplyScalar(3.4).add(camera.position);
     stars.position.set(position.x,0,position.z);
-    for(const cloud of clouds) {
-      cloud.position.x+=position.x-cloudOrigin.x+step*.6;
-      cloud.position.z+=position.z-cloudOrigin.z;
-      if(cloud.position.x-position.x>350)cloud.position.x-=700;
-      cloud.quaternion.copy(camera.quaternion);
-    }
-    cloudOrigin.set(position.x,0,position.z);
     for(const walker of walkers) {
       const dx=walker.group.position.x-position.x,dz=walker.group.position.z-position.z;
       const along=dx*Math.sin(position.heading??0)+dz*Math.cos(position.heading??0);
@@ -583,7 +549,7 @@ export function createPark(theme='india') {
     }
     crowns.castShadow=preset.foliageShadows;
     rainGeometry.setDrawRange(0,preset.rain);
-    clouds.forEach((cloud,index)=>{cloud.visible=preset.shadow>512||index<10;});
+    sky.material.uniforms.cloudOctaves.value=preset.shadow>1024?6:preset.shadow>512?5:4;
   }
   function spawn() {
     const point=pointAt(profile.start,highway?(profile.leftHand?6.2:-6.2):-3.1,0);
@@ -608,5 +574,5 @@ export function createPark(theme='india') {
     root.removeFromParent();
   }
   weather(false,false);
-  return {root,route,dispose,roadDistance,onRoad:region?((x,z)=>region.network.onRoad(x,z)||!!region.interaction({x,z})):((x,z)=>roadDistance(x,z)<roadHalfWidth+.1),mapRoads:region?.mapRoads,shuttleStops:region?.shuttleStops,cameraBlocked:region?.occupied,interaction:region?.interaction,hitTraffic:region?.hitTraffic,resetTraffic:region?.resetTraffic,update,weather,spawn,collision,quality,roadHalfWidth,theme,length:route.getLength(),stats:batches.stats};
+  return {root,route,dispose,daylight,roadDistance,onRoad:region?((x,z)=>region.network.onRoad(x,z)||!!region.interaction({x,z})):((x,z)=>roadDistance(x,z)<roadHalfWidth+.1),mapRoads:region?.mapRoads,shuttleStops:region?.shuttleStops,cameraBlocked:region?.occupied,interaction:region?.interaction,hitTraffic:region?.hitTraffic,resetTraffic:region?.resetTraffic,update,weather,spawn,collision,quality,roadHalfWidth,theme,length:route.getLength(),stats:batches.stats};
 }
