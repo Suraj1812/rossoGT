@@ -1,3 +1,4 @@
+import {isTrafficGeometry} from './traffic-assets.js';
 import * as T from './vendor/three.module.js';
 import {createDriveSky,setSkyWeather} from './drive-sky.js';
 import {createAsphalt,createVerge} from './drive-surfaces.js';
@@ -780,7 +781,7 @@ export function createPark(theme=defaultDriveTheme,onTexturesReady,connected,lig
     for(const {group,detail} of walkers)if(detail&&!detail.figure.parent)group.add(detail.figure);
     const geometries=new Set(),materials=new Set(),textures=new Set(texturesLoaded.values());
     root.traverse(object=>{
-      if(object.geometry&&!isSharedStreetAsset(object.geometry))geometries.add(object.geometry);
+      if(object.geometry&&!isSharedStreetAsset(object.geometry)&&!isTrafficGeometry(object.geometry))geometries.add(object.geometry);
       if(object.isSkinnedMesh)object.skeleton.dispose();
       if(object.isInstancedMesh)object.dispose();
       const list=Array.isArray(object.material)?object.material:[object.material];

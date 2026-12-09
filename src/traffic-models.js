@@ -1,4 +1,5 @@
 import * as T from './vendor/three.module.js';
+import {createImportedTraffic} from './traffic-assets.js';
 
 // Cross sections run from the rear to the nose. Each section describes the
 // sill, shoulder and roof widths, allowing the glass and sheet metal to taper.
@@ -84,7 +85,9 @@ export function createTrafficModels() {
     mesh.scale.set(width,height,length);
     return mesh;
   }
-  return function buildVehicle(kind,color,taxi) {
+  return function buildVehicle(kind,color,taxi,variant=0) {
+    const imported=createImportedTraffic(kind,color,taxi,variant);
+    if(imported)return imported;
     if(!paints.has(color))paints.set(color,new T.MeshPhysicalMaterial({
       color,metalness:.39,roughness:.31,clearcoat:.92,clearcoatRoughness:.17,
       envMapIntensity:1.45,roughnessMap:grain
@@ -179,6 +182,6 @@ export function createTrafficModels() {
       }
       wheels.push(wheel);
     }
-    return {group,wheels,brakeMaterial,color,halfWidth,halfLength,height,radius,axles};
+    return {type:kind,group,wheels,brakeMaterial,color,halfWidth,halfLength,height,radius,axles};
   };
 }

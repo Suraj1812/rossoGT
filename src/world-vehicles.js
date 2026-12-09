@@ -1,3 +1,5 @@
+import {createTrafficCabin} from './traffic-cabin.js';
+import {poseTrafficWheels} from './traffic-assets.js';
 import {Group,Vector3} from './vendor/three.module.js';
 import {prepareFleetDetail,updateVehicleDetail} from './vehicle-render-detail.js';
 
@@ -7,6 +9,16 @@ export function trafficVehicle(car) {
  car.group.traverse(node=>live.push(node));rig.traverse(node=>copies.push(node));
  for(const node of copies)if(node.isMesh)node.visible=true;
  const wheels=car.wheels.map(wheel=>copies[live.indexOf(wheel)]);
+ if(car.seats){
+  const body=rig.getObjectByName('traffic-body');
+  body.rotation.set(0,0,0);
+  const brake=rig.getObjectByName('traffic-brake');
+  if(brake)brake.material=brake.material.clone();
+  return {rig,parts:[],seats:car.seats,wheelbase:car.wheelbase,halfLength:car.halfLength,halfWidth:car.halfWidth,height:car.height,
+   ...createTrafficCabin(car,rig),
+   spin(angle,steering=0){poseTrafficWheels(wheels,angle*.37/car.radius,steering);}
+  };
+ }
  const rests=wheels.map(wheel=>wheel.quaternion.clone());
  return {
   rig,parts:[],seats:{driverX:.43,eyeHeight:car.height*.77,eyeDepth:car.halfLength*.22},
@@ -89,9 +101,10 @@ export function createWorldVehicles(park,members,starter) {
   return [...parked,...moving].some(({model})=>{
    if(model===active||!model.rig.visible)return false;
    const {position,rotation}=model.rig,dx=x-position.x,dz=z-position.z;
-   if(dx*dx+dz*dz>18)return false;
+   const halfLength=model.halfLength??2.45,halfWidth=model.halfWidth??1.75;
+   if(dx*dx+dz*dz>(halfLength+halfWidth)**2)return false;
    const sine=Math.sin(rotation.y),cosine=Math.cos(rotation.y);
-   return Math.abs(dx*cosine-dz*sine)<1.75&&Math.abs(dx*sine+dz*cosine)<2.45;
+   return Math.abs(dx*cosine-dz*sine)<halfWidth&&Math.abs(dx*sine+dz*cosine)<halfLength;
   });
  }
  return {root,parked,moving,update,blocked,prepareDetail:progress=>prepareFleetDetail([...parked,...moving],progress),nearby(player,active){

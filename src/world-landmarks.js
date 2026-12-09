@@ -1,4 +1,5 @@
 import * as T from './vendor/three.module.js';
+import {animateTraffic} from './traffic-assets.js';
 import {batchPark} from './scene-batching.js';
 import {createAsphalt} from './drive-surfaces.js';
 import {createRoadIndex} from './drive-routes.js';
@@ -157,7 +158,7 @@ function linkTraffic(root,zone,createVehicle,reportFlash) {
  root.add(trafficRoot);
  const distance=zone.curve.getLength();
  for(let i=0;i<10;i++){
-  const car=createVehicle(i%4===0?'truck':'car',[0xb8afa4,0x535c6d,0xc9c8bc,0x85403b][i%4],false);
+  const car=createVehicle(i%4===0?'truck':'car',[0xb8afa4,0x535c6d,0xc9c8bc,0x85403b][i%4],false,i);
   const direction=i%2===0?1:-1;
   trafficRoot.add(car.group);
   vehicles.push({...car,direction,lane:-direction*4.6,preferred:i%4===0?15:21,progress:0,velocity:0,respawn:0});
@@ -191,12 +192,14 @@ function linkTraffic(root,zone,createVehicle,reportFlash) {
    if(ahead>0&&Math.abs(dx*forward.z-dz*forward.x)<2.45) {
     speed=Math.min(speed,approachSpeed(ahead-car.halfLength-3.45,Math.max(0,player.speed*Math.cos(player.heading-car.group.rotation.y))));
    }
+   const oldSpeed=car.velocity,oldHeading=car.group.rotation.y;
    car.velocity=T.MathUtils.clamp(speed,Math.max(0,car.velocity-5.1*dt),car.velocity+2*dt);
    car.progress+=dt*car.velocity*car.direction;
    if(car.progress>distance-8||car.progress<8){
     car.group.visible=false;car.respawn=3;
    }else place(car);
-   for(const wheel of car.wheels)wheel.rotateY(-car.velocity*dt/car.radius);
+   car.brakeMaterial.emissiveIntensity=car.velocity<oldSpeed-.02?1.2:.14;
+   animateTraffic(car,dt,oldSpeed,oldHeading,player);
   }
   destruction.update(dt);
   batches.update(player);

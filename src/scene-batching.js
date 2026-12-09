@@ -42,7 +42,7 @@ export function batchPark(root,actors) {
     original++;
     if(dynamic.has(object)) {
       const key=object.userData.trafficPart
-        ?[object.geometry.uuid,mat.userData.trafficLamp??mat.uuid].join(':')
+        ?[object.geometry.uuid,mat.userData.trafficLamp??mat.userData.trafficBatch??mat.uuid].join(':')
         :object.geometry.type+JSON.stringify(object.geometry.parameters)+mat.type+mat.roughness+mat.metalness;
       if(!moving.has(key))moving.set(key,[]);
       moving.get(key).push(object);
@@ -82,7 +82,7 @@ export function batchPark(root,actors) {
     const surface=objects[0].material.clone();surface.color.set(0xffffff);
     const batch=new T.InstancedMesh(objects[0].geometry,surface,objects.length);
     batch.instanceMatrix.setUsage(T.DynamicDrawUsage);
-    batch.castShadow=true;batch.receiveShadow=true;
+    batch.castShadow=objects[0].castShadow;batch.receiveShadow=true;
     // Moving pedestrians range around the track; per-batch bounds are updated below.
     batch.frustumCulled=false;
     objects.forEach((object,index)=>{object.visible=false;batch.setColorAt(index,object.material.color);});

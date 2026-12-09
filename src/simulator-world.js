@@ -1,3 +1,4 @@
+import {isTrafficGeometry} from './traffic-assets.js';
 import * as T from './vendor/three.module.js';
 import {createWorldLayout} from './world-layout.js';
 import {createPark} from './park.js';
@@ -189,7 +190,7 @@ export function createSimulatorWorld({onAssetsReady,streetAssets,landmarkAssets}
   for(const park of worlds.values())park.dispose();
   const materials=new Set(),geometries=new Set(),textures=new Set();
   root.traverse(object=>{
-   if(object.geometry&&!isSharedStreetAsset(object.geometry))geometries.add(object.geometry);
+   if(object.geometry&&!isSharedStreetAsset(object.geometry)&&!isTrafficGeometry(object.geometry))geometries.add(object.geometry);
    if(object.isInstancedMesh)object.dispose();
    if(object.material&&!isSharedStreetAsset(object.material))materials.add(object.material);
   });

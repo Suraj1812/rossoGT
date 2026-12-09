@@ -1,3 +1,4 @@
+import {createImportedTraffic,loadTrafficAssets} from './traffic-assets.js';
 import {createDriveSky,setSkyWeather} from './drive-sky.js';
 import {createTyreTrail} from './tyre-trail.js';
 import {createSuspension,stepSuspension} from './drive-suspension.js';
@@ -74,7 +75,7 @@ export function createDrive(renderer,scene,onExit) {
   const previousPosition={x:0,z:0};
   const headlights=[];
   const brakeMaterials=new Map();
-  const lampNames=new Set(['Taillight_Glass','Meshesredlight1Mtl','Red_Lights','Material.002']);
+  const lampNames=new Set(['Taillight_Glass','Meshesredlight1Mtl','Red_Lights','Material.002','Traffic brake']);
   let brakeLights=false;
   let suspension=createSuspension();
   let impactCooldown=0;
@@ -157,7 +158,7 @@ export function createDrive(renderer,scene,onExit) {
     park.resetTraffic?.();
     session=createDriveSession();
     interactionButton.hidden=true;fuelGauge.value=1;
-    state={...park.spawn(),speed:0,steering:0,wheelRotation:0,spec};
+    state={...park.spawn(),speed:0,steering:0,wheelRotation:0,spec,halfWidth:model.halfWidth,halfLength:model.halfLength};
     previousPosition.x=state.x;
     previousPosition.z=state.z;
     model.rig.position.set(state.x,.025,state.z);
@@ -182,9 +183,11 @@ export function createDrive(renderer,scene,onExit) {
   function installVehicle(vehicle,id,name) {
     model=vehicle;
     vehicleId=id;spec=driveSpecs[id]??trafficSpecs[id];
+    if(model.wheelbase)spec={...spec,wheelbase:model.wheelbase};
     modelText.textContent=name;
     model.rig.visible=true;
     model.setMirrors?.(false);
+    model.setCabinView?.(false);
     for(const part of model.parts) {
       part.group.position.copy(part.center);
       part.group.rotation.set(0,0,0);
@@ -192,7 +195,7 @@ export function createDrive(renderer,scene,onExit) {
     }
     model.rig.traverse(mesh=>{
       if(!mesh.isMesh||Array.isArray(mesh.material))return;
-      mesh.castShadow=!mesh.material.transparent&&!mesh.isReflector;
+      mesh.castShadow=!mesh.material.transparent&&!mesh.isReflector&&mesh.name!=='traffic-glass';
       mesh.receiveShadow=true;
       const material=mesh.material;
       if(material.emissive&&lampNames.has(material.name)&&!brakeMaterials.has(material)) {
@@ -259,6 +262,7 @@ export function createDrive(renderer,scene,onExit) {
     closePanels();
     document.body.removeAttribute('data-driving');
     model.setMirrors?.(false);
+    model.setCabinView?.(false);
     driver?.rig.removeFromParent();
     cabinLighting?.root.removeFromParent();
     model.updateInstruments?.setLighting?.(false);
@@ -299,6 +303,7 @@ export function createDrive(renderer,scene,onExit) {
     camera.userData.useWorldMirrors=cabin&&typeof model.setMirrors==='function';
     setDriveIcon(ui.querySelector('[data-camera]'),cabin?'chase':'cabin',cabin?'Chase camera':'Driver seat view');
     model.setMirrors?.(cabin,{driving:true});
+    model.setCabinView?.(cabin);
     driver?.update(steeringTurn(),cabin);
     updateCabinLighting();
     instrumentTime=-Infinity;
@@ -369,8 +374,10 @@ export function createDrive(renderer,scene,onExit) {
     members=fleetMembers.some(member=>member.model===starter)?fleetMembers:[...fleetMembers,{id:'bugatti',name:'Bugatti Chiron',model:starter}];
     if(!preparation) {
       const finishTracking=trackModelLoads();
-      loadWorld();
       preparation=(async()=>{
+        progress('Downloading traffic models');
+        await loadTrafficAssets();
+        loadWorld();
         await Promise.all([
           park.prepare(progress),
           prepareMedia(()=>progress('Downloading sound and billboard videos')).then(()=>{
@@ -430,6 +437,13 @@ export function createDrive(renderer,scene,onExit) {
             }
           }
           park.update(0,0,initial,camera);
+          const previews=new T.Group();
+          for(const kind of ['car','truck','bus']){
+            const preview=trafficVehicle(createImportedTraffic(kind,0x708397,false,0));
+            preview.setCabinView(true);previews.add(preview.rig);
+          }
+          // Compile cabin surfaces while cars are still preloading. No runtime asset requests.
+          await renderer.compileAsync(previews,camera,scene);
         } finally {
           renderer.setViewport(viewport);renderer.setScissor(scissor);renderer.setScissorTest(scissorTest);
           park.root.visible=false;
@@ -440,7 +454,7 @@ export function createDrive(renderer,scene,onExit) {
         preparedFleet=previewFleet;
       })().catch(error=>{
         try {finishTracking();} catch {}
-        park.dispose();park=null;preparation=null;
+        park?.dispose();park=null;preparation=null;
         throw error;
       });
     }
@@ -500,7 +514,7 @@ export function createDrive(renderer,scene,onExit) {
     leaveFootMode();
     installVehicle(vehicle,id,name);
     for(const light of headlights)light.visible=night||raining;
-    state={x,z,heading,speed:0,steering:0,wheelRotation:0,spec};
+    state={x,z,heading,speed:0,steering:0,wheelRotation:0,spec,halfWidth:model.halfWidth,halfLength:model.halfLength};
     model.rig.position.set(x,.025,z);model.rig.rotation.set(0,heading,0);model.rig.updateMatrixWorld(true);
     chaseHeading=heading;suspension=createSuspension();positionCamera(0);clearControls();
     audio.start().catch(error=>console.warn('Audio unavailable',error));
@@ -740,13 +754,15 @@ export function createDrive(renderer,scene,onExit) {
   function positionCamera(delta) {
     if(cabin) {
       const {driverX,eyeHeight,eyeDepth}=model.seats;
-      camera.position.set(driverX,eyeHeight,eyeDepth).applyMatrix4(model.rig.matrixWorld);
+      const trafficCabin=!!model.setCabinView;
+      const wideCabin=trafficCabin&&model.halfLength>4;
+      camera.position.set(driverX*(wideCabin?.72:trafficCabin?.91:1),eyeHeight,eyeDepth-(wideCabin?.23:trafficCabin?.16:0)).applyMatrix4(model.rig.matrixWorld);
       forward.set(Math.sin(state.heading),0,Math.cos(state.heading));
       lookTarget.copy(camera.position).addScaledVector(forward,15);
       const lateral=(state.yawRate??0)*state.speed;
       cabinSway=T.MathUtils.lerp(cabinSway,T.MathUtils.clamp(lateral*.003,-.035,.035),1-Math.exp(-delta*5));
       camera.position.addScaledVector(new T.Vector3(forward.z,0,-forward.x),cabinSway);
-      lookTarget.y-=.7;
+      lookTarget.y-=trafficCabin?2.65:.7;
     } else {
       const difference=state.heading-chaseHeading;
       const shortestTurn=Math.atan2(Math.sin(difference),Math.cos(difference));
@@ -754,9 +770,9 @@ export function createDrive(renderer,scene,onExit) {
       forward.set(Math.sin(chaseHeading),0,Math.cos(chaseHeading));
       const pace=Math.min(1,Math.abs(state.speed)/(spec.topKmh/3.6));
       const portrait=camera.aspect<1;
-      const distance=(portrait?7.4:5.9)+pace*.45;
+      const distance=(portrait?7.4:5.9)+pace*.45+Math.max(0,(model.halfLength??2.3)-2.3)*1.31;
       camera.position.copy(model.rig.position).addScaledVector(forward,-distance);
-      camera.position.y+=2.35;
+      camera.position.y+=Math.max(2.35,(model.height??1.4)+.99);
       // Shorten the chase boom at the first building face along the sightline.
       if(park.cameraBlocked)for(let t=.12;t<=1.01;t+=.08){
         const x=state.x+(camera.position.x-state.x)*t,z=state.z+(camera.position.z-state.z)*t;
@@ -783,7 +799,7 @@ export function createDrive(renderer,scene,onExit) {
     if(!frozen)quality.sample(now);
     if(cabin)model.beginMirrorFrame?.();
     camera.aspect=width/height;
-    camera.fov=T.MathUtils.lerp(camera.fov,walker?61:cabin?61:49+Math.min(5,Math.abs(state.speed)*.045),1-Math.exp(-delta*3));
+    camera.fov=T.MathUtils.lerp(camera.fov,walker?61:cabin?(model.setCabinView?66:61):49+Math.min(5,Math.abs(state.speed)*.045),1-Math.exp(-delta*3));
     camera.updateProjectionMatrix();
     if(!frozen) {
       elapsed+=delta;
@@ -810,7 +826,8 @@ export function createDrive(renderer,scene,onExit) {
       let impact=0;
       impactCooldown=Math.max(0,impactCooldown-delta);
       const blocked=(x,z)=>{
-        const noseX=Math.sin(state.heading)*1.21,noseZ=Math.cos(state.heading)*1.21;
+        const probe=model.halfLength>3?model.halfLength-.65:1.21;
+        const noseX=Math.sin(state.heading)*probe,noseZ=Math.cos(state.heading)*probe;
         return fleet.blocked(x,z,model)||park.collision(x,z)||park.collision(x+noseX,z+noseZ)||park.collision(x-noseX,z-noseZ);
       };
       // Check guardrails in substeps, including at 420 km/h on a slow frame.
@@ -849,7 +866,7 @@ export function createDrive(renderer,scene,onExit) {
         const steer=front?Math.atan2(Math.tan(state.steering),1-x*Math.tan(state.steering)/spec.wheelbase):0;
         part.group.rotation.set(part.name.startsWith('brake_')?0:state.wheelRotation,steer,0,'YXZ');
       }
-      model.spin?.(state.wheelRotation);
+      model.spin?.(state.wheelRotation,state.steering);
       model.rig.updateMatrixWorld(true);
       positionCamera(delta);
       tyreTrail.update(delta,state,raining,paved,camera);

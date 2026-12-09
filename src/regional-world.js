@@ -6,6 +6,7 @@ import {createVerge} from './drive-surfaces.js';
 import {atlasFacade,curtainWall,newYorkBuildings} from './regional-facades.js';
 import {addTimesSquare} from './times-square.js';
 import {addCityProperties} from './world-properties.js';
+import {animateTraffic} from './traffic-assets.js';
 import {createTrafficModels} from './traffic-models.js';
 import {createTrafficDestruction} from './traffic-destruction.js';
 
@@ -513,10 +514,10 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
  const bodyColors=[0xc1c6c4,0x465564,0x8c3a31,0x858b8e,0xe3d9b8];
  function vehicle(index,parked) {
   const bus=!parked&&(region==='india'&&index%9===0||urban&&index%11===0);
-  const truck=!parked&&!bus&&!urban&&index%7===0;
+  const truck=!parked&&!bus&&index%7===0;
   const taxi=region==='newyork'&&index%3===0&&!bus;
   const type=bus?'bus':truck?'truck':'car';
-  const car=Object.assign(buildVehicle(type,taxi?0xd8ac32:bus?0x9c6741:bodyColors[index%bodyColors.length],taxi),{type,occupied:!parked});
+  const car=Object.assign(buildVehicle(type,taxi?0xd8ac32:bus?0x9c6741:bodyColors[index%bodyColors.length],taxi,index),{type,occupied:!parked});
   root.add(car.group);
   actors.push(car.group);
   car.velocity=0;car.massRatio=bus?4.4:truck?3.6:1.10;
@@ -642,14 +643,14 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
    }
    const toEnd=(car.direction===1?length-car.distance:car.distance)-10;
    target=Math.min(target,approachSpeed(toEnd));
-   const oldSpeed=car.velocity;
+   const oldSpeed=car.velocity,oldHeading=car.group.rotation.y;
    car.velocity=T.MathUtils.clamp(target,Math.max(0,oldSpeed-dt*4.8),oldSpeed+dt*2);
    if(dt>0)car.velocity=Math.min(car.velocity,Math.max(0,clearance)/dt);
    const speed=car.velocity;
    car.brakeMaterial.emissiveIntensity=speed<oldSpeed-.02||target<.15?1.2:.14;
    car.distance=T.MathUtils.clamp(car.distance+speed*dt*car.direction,1,length-1);
    placeCar(car);
-   for(const wheel of car.wheels)wheel.rotateY(-speed*dt/car.radius);
+   animateTraffic(car,dt,oldSpeed,oldHeading,player);
   }
   destruction.update(dt);
   for(const signal of signals) {
