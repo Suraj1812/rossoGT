@@ -78,7 +78,7 @@ export function batchPark(root,actors) {
       if(!actor.visible)continue;
       actor.updateWorldMatrix(true,false);
       actorPosition.setFromMatrixPosition(actor.matrixWorld);
-      // The camera far plane is 900 m. Leave room for the chase camera and tall props.
+      // Keep distant actors outside the animation and instance update budget.
       if(observer&&(actorPosition.x-observer.x)**2+(actorPosition.z-observer.z)**2>970**2)continue;
       nearby.add(actor);actor.updateMatrixWorld(true);
     }

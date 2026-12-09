@@ -166,8 +166,8 @@ async function init() {
         if(selected!==vehicleIndex||!complete||location.pathname!==requestedPath)return;
         if(!vehicle.rig.parent)scene.add(vehicle.rig);
       }
-      drive.begin(vehicle,vehicles[selected]);
-      const theme=new URL(location.href).searchParams.get('theme');if(theme)drive.setTheme(theme);
+      const theme=new URL(location.href).searchParams.get('theme');
+      drive.begin(vehicle,vehicles[selected],theme??undefined);
       if(deeplink)drive.pause();
       else {history.pushState(null,'',carPath(selected,'drive'));updatePageMetadata(resolveRoute(location.href));}
       if(vehicle!==active)active.rig.visible=false;

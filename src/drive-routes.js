@@ -1,5 +1,7 @@
 import {CatmullRomCurve3,Vector3} from './vendor/three.module.js';
 
+export const defaultDriveTheme='newyork';
+
 export const driveRoutes={
  india:{name:'India · Grand Trunk Highway',icon:'highway',region:'india',closed:false,leftHand:true,start:.025,points:[
   [0,-10000],[0,-7000],[130,-4200],[380,-1800],[300,600],[-160,3000],[-250,6000],[100,10000]
@@ -30,7 +32,7 @@ export const driveRoutes={
  ]}
 };
 export function makeDriveRoute(id) {
- const profile=driveRoutes[id]??driveRoutes.india;
+ const profile=driveRoutes[id]??driveRoutes[defaultDriveTheme];
  const curve=new CatmullRomCurve3(profile.points.map(([x,z])=>new Vector3(x,0,z)),profile.closed!==false,'centripetal');
  curve.arcLengthDivisions=2048;
  return {curve,profile};

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: CC0-1.0
-// Original procedural creature, animation and roadside props.
+// Original procedural roadside props.
 import * as T from './vendor/three.module.js';
 
 const material=(color,roughness=.65,metalness=0)=>new T.MeshStandardMaterial({color,roughness,metalness});
-const skin=material(0x304943),scute=material(0x29383d,.36,.32),horn=material(0xe2cba2,.43);
+const horn=material(0xe2cba2,.43);
 const ember=material(0xffac47,.32);
 ember.emissive.setHex(0xff6509);
 ember.emissiveIntensity=1.6;
@@ -15,68 +15,6 @@ function part(parent,shape,mat,x,y,z,w,h,d) {
  parent.add(mesh);
  return mesh;
 }
-function joint(parent,x,y,z) {
- const g=new T.Group();parent.add(g);g.position.set(x,y,z);return g;
-}
-export function createRoadMonster(root,route,network,profile) {
- const rig=joint(root,0,0,0),body=joint(rig,0,1.68,0);
- rig.name='road-monster';
- part(body,sphere,skin,0,0,0,.87,.77,1.69);
- const head=joint(body,0,.34,1.12);
- part(head,sphere,scute,0,.12,.52,.67,.5,.84);
- part(head,sphere,skin,0,-.18,1,.48,.23,.63);
- for(const side of [-1,1]) {
-  part(head,cone,horn,side*.54,.52,.28,.16,.97,.19).rotation.x=-.83;
-  part(head,sphere,ember,side*.57,.21,.86,.095,.086,.16);
-  for(let n=0;n<4;n++)part(head,cone,horn,side*(.43-n*.021),-.19,.78+n*.18,.057,.22,.061).rotation.z=Math.PI;
-  for(let n=0;n<7;n++) {
-   const z=-1.27+n*.4;
-   part(body,sphere,scute,side*(.46+.24*Math.cos(z)),.26,z,.23,.4,.33).rotation.z=-side*.45;
-  }
- }
- for(let n=0;n<9;n++){
-  const z=-1.45+n*.34;
-  part(body,cone,horn,0,.74+.13*Math.cos(z*1.4),z,.18,.57+.18*Math.cos(z),.25).rotation.x=-.5;
- }
- const legs=[];
- for(const side of [-1,1])for(const end of [-1,1]){
-  const hip=joint(body,side*.63,-.04,end*.95),knee=joint(hip,0,-.72,.18);
-  part(hip,sphere,skin,0,-.31,.08,.33,.54,.4);
-  part(knee,sphere,scute,0,-.31,-.09,.19,.47,.21);
-  part(knee,sphere,skin,0,-.71,.03,.24,.16,.38);
-  for(const toe of [-1,0,1])part(knee,cone,horn,toe*.14,-.72,.35,.063,.3,.072).rotation.x=1.4;
-  legs.push({hip,knee,phase:side*end<0?Math.PI:0});
- }
- const tail=[];
- let base=joint(body,0,-.02,-1.16);
- for(let i=0;i<8;i++){
-  base=joint(base,0,0,-.29);
-  const radius=.34-i*.035;
-  part(base,sphere,scute,0,0,-.12,radius,radius,.35);
-  tail.push(base);
- }
- const length=route.getLength(),lane=profile.leftHand?5.8:-5.8;
- let distance=profile.start*length+36,phase=0,direction=1;
- function update(dt,playerDistance) {
-  if(Math.abs(distance-playerDistance)>240)distance=T.MathUtils.clamp(playerDistance+direction*83,12,length-12);
-  if(distance>length-11)direction=-1;
-  if(distance<11)direction=1;
-  distance+=direction*dt*9.2;phase+=dt*8.7;
-  rig.position.copy(network.at(distance/length,lane+Math.sin(distance*.029)*.75));
-  const tangent=route.getTangentAt(distance/length);
-  rig.rotation.y=Math.atan2(tangent.x,tangent.z)+(direction<0?Math.PI:0);
-  body.position.y=1.63+.13*Math.cos(phase*2);
-  body.rotation.x=.064*Math.sin(phase*2);
-  head.rotation.x=-body.rotation.x*.72;
-  for(const {hip,knee,phase:offset} of legs){
-   hip.rotation.x=.76*Math.sin(phase+offset);
-   knee.rotation.x=-.79*Math.max(0,Math.cos(phase+offset));
-  }
-  tail.forEach((segment,i)=>{segment.rotation.y=.11*Math.sin(phase*.54-i*.43);segment.rotation.x=.035*Math.cos(phase-i*.38);});
- }
- return {rig,update};
-}
-
 export function roadsideShelter(parent,region) {
  const wood=material(0x947452),steel=material(0x535f63,.41,.62);
  const finish=material(({india:0xae6639,japan:0x7c343a,newyork:0x336b61,germany:0x476083})[region]);

@@ -2,8 +2,10 @@ import * as T from './vendor/three.module.js';
 import {createDriveSky,setSkyWeather} from './drive-sky.js';
 import {createAsphalt,createVerge} from './drive-surfaces.js';
 import {batchPark} from './scene-batching.js';
-import {makeDriveRoute,createRoadIndex} from './drive-routes.js';
+import {defaultDriveTheme,driveRoutes,makeDriveRoute,createRoadIndex} from './drive-routes.js';
 import {createRegionalWorld} from './regional-world.js';
+import {addRegionalTerrain} from './drive-terrain.js';
+import {createPedestrianDetail,instanceStreetAsset,isSharedStreetAsset,pedestrianVariants} from './street-assets.js';
 
 const up = new T.Vector3(0,1,0);
 const dummy = new T.Object3D();
@@ -36,15 +38,20 @@ function canvasTexture(size,paint) {
   texture.colorSpace = T.SRGBColorSpace;
   return texture;
 }
-export function createPark(theme='india',onTexturesReady) {
+export function createPark(theme=defaultDriveTheme,onTexturesReady) {
+  if(!Object.hasOwn(driveRoutes,theme))theme=defaultDriveTheme;
   const loader=new T.TextureLoader(new T.LoadingManager(onTexturesReady));
+  const texturesLoaded=new Map();
   function loadTexture(file,repeat,color=true) {
+    const key=[file,...repeat,color].join('/');
+    if(texturesLoaded.has(key))return texturesLoaded.get(key);
     const texture=loader.load('/assets/drive/'+file);
     texture.colorSpace=color?T.SRGBColorSpace:T.NoColorSpace;
     texture.wrapS=texture.wrapT=T.RepeatWrapping;
     texture.repeat.set(...repeat);
     texture.anisotropy=8;
     texture.userData.asset=file;
+    texturesLoaded.set(key,texture);
     return texture;
   }
   const highway=theme!=='park';
@@ -62,23 +69,33 @@ export function createPark(theme='india',onTexturesReady) {
   const asphalt=createAsphalt(loadTexture('asphalt.jpg',[1,1]),loadTexture('asphalt-normal.jpg',[1,1],false));
   const roadSurface=asphalt.material;
   const grassSurface = new T.MeshStandardMaterial({
-    map:loadTexture(desert?'sand.jpg':'grass.jpg',[72*scale,72*scale]),color:desert?0xe7cfac:0x95ab6f,roughness:.98
+    map:loadTexture(desert?'sand.jpg':'grass.jpg',regional?[1,1]:[72*scale,72*scale]),color:desert?0xe7cfac:0x95ab6f,roughness:.98
   });
-  grassSurface.normalMap=loadTexture(desert?'sand-normal.jpg':'grass-normal.jpg',[72*scale,72*scale],false);
+  grassSurface.normalMap=loadTexture(desert?'sand-normal.jpg':'grass-normal.jpg',regional?[1,1]:[72*scale,72*scale],false);
   grassSurface.normalScale.set(.65,.65);
-  const terrain=new T.PlaneGeometry(700*scale,700*scale,80,80);
-  const terrainPositions=terrain.attributes.position;
-  for(let i=0;i<terrainPositions.count;i++) {
-    const x=terrainPositions.getX(i),z=terrainPositions.getY(i);
-    const rise=regional?0:Math.max(0,Math.min(1,(Math.max(Math.abs(x),Math.abs(z))-185*scale)/(95*scale)));
-    terrainPositions.setZ(i,rise*rise*(8+Math.sin(x*.018/scale)*5+Math.cos(z*.023/scale)*4)*Math.sqrt(scale));
+  const rockTexture=regional&&!urban?loadTexture('dark-rock-diff.jpg',[1,1]):null;
+  const terrainHeight=regional?addRegionalTerrain(root,theme,samples,grassSurface,rockTexture):null;
+  if(!regional) {
+    const terrain=new T.PlaneGeometry(700*scale,700*scale,80,80);
+    const terrainPositions=terrain.attributes.position;
+    for(let i=0;i<terrainPositions.count;i++) {
+      const x=terrainPositions.getX(i),z=terrainPositions.getY(i);
+      const rise=Math.max(0,Math.min(1,(Math.max(Math.abs(x),Math.abs(z))-185*scale)/(95*scale)));
+      terrainPositions.setZ(i,rise*rise*(8+Math.sin(x*.018/scale)*5+Math.cos(z*.023/scale)*4)*Math.sqrt(scale));
+    }
+    terrain.computeVertexNormals();
+    const ground=mesh(root,terrain,grassSurface,[0,-.025,0]);
+    ground.rotation.x=-Math.PI/2;
+    ground.castShadow=false;
   }
-  terrain.computeVertexNormals();
-  const ground = mesh(root,terrain,grassSurface,[0,-.025,0]);
-  ground.rotation.x = -Math.PI/2;
-  const paving = createVerge(urban?0xa6a298:0x817a6a,urban?'concrete':'gravel');
+  const pavementMaps=urban?{
+    map:loadTexture('concrete-pavement-02-diff.jpg',[.55,.55]),
+    normalMap:loadTexture('concrete-pavement-02-normal.jpg',[.55,.55],false)
+  }:undefined;
+  const paving=createVerge(urban?0xd3cbc0:0x817a6a,urban?'concrete':'gravel',pavementMaps);
   const curb = material(0xbbb7ab,.82);
-  const paint = material(0xe3ddbd,.88);
+  const paint = createVerge(0xe3e1d9,'paint');
+  const centrePaint = theme==='newyork'?createVerge(0xd8a845,'paint'):paint;
   const steel = material(0x353a3b,.42,.75);
   const wood = material(0x644b36,.9);
   const stone = material(0x777d79,.95);
@@ -110,7 +127,7 @@ export function createPark(theme='india',onTexturesReady) {
     return object;
   }
   ribbon(0,roadHalfWidth*2,.02,roadSurface);
-  const region=regional?createRegionalWorld(root,route,profile,roadSurface,random,loader):null;
+  const region=regional?createRegionalWorld(root,route,profile,roadSurface,random,loadTexture,pavementMaps):null;
   const crossings=urban?region.network.junctions:[];
   for(const side of [-1,1]) {
     if(urban) {
@@ -122,13 +139,16 @@ export function createPark(theme='india',onTexturesReady) {
       ribbon(side*(roadHalfWidth+1.65),3.3,.013,paving);
     }
     ribbon(side*(roadHalfWidth-.62),.095,.027,paint);
-    if(highway)ribbon(side*.60,.11,.03,paint);
+    if(highway)ribbon(side*(theme==='newyork'?.15:.60),.11,.03,centrePaint);
   }
   const dashCount=Math.round(route.getLength()/(highway?13:5));
   const offsets=highway?[-4.1,4.1]:[0];
   // Bounded strips keep offscreen lane markings out of each frame.
   for(let start=0;start<dashCount;start+=24) {
-    const batch=new T.InstancedMesh(new T.PlaneGeometry(.13,highway?3.8:2.7),paint,Math.min(24,dashCount-start)*offsets.length);
+    const dashLength=highway?3.8:2.7;
+    const dash=new T.PlaneGeometry(.13,dashLength),uv=dash.attributes.uv;
+    for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*.13,uv.getY(i)*dashLength);
+    const batch=new T.InstancedMesh(dash,paint,Math.min(24,dashCount-start)*offsets.length);
     let index=0;
     for(let i=start;i<Math.min(start+24,dashCount);i++) {
       const tangent=route.getTangentAt(i/dashCount);
@@ -197,6 +217,13 @@ export function createPark(theme='india',onTexturesReady) {
     if(region?.network.onRoad(x,z)||region?.occupied(x,z)||region?.interaction({x,z}))continue;
     if(roadDistance(x,z)<(highway?23:15)||(!highway&&Math.abs(x)<35&&Math.abs(z)<29))continue;
     treePositions.push({x,z,height:7+random()*8,seed:random()});
+  }
+  if(theme==='newyork')for(let metres=31,index=0;metres<route.getLength()-25;metres+=44,index++) {
+    if(crossings.some(j=>Math.abs(j.distance-metres)<19))continue;
+    const t=metres/route.getLength(),side=index%2===0?-1:1;
+    const point=pointAt(t,side*14.08);
+    if(region.occupied(point.x,point.z,.65))continue;
+    treePositions.push({x:point.x,z:point.z,height:5.3+(index%7)*.4,seed:(index*.618)%1,street:true});
   }
   const bark = canvasTexture(128,(ctx,size)=>{
     ctx.fillStyle='#4f4639';ctx.fillRect(0,0,size,size);
@@ -286,67 +313,118 @@ export function createPark(theme='india',onTexturesReady) {
     rock.scale.set(1.3,.55,.85);rock.rotation.y=a;
   }
   }
-  const lampCount=urban?80:24;
+  const lampCount=theme==='newyork'?168:urban?110:24;
+  const lampPositions=[],benches=[];
+  const streetLights=Array.from({length:urban?3:1},()=>new T.PointLight(0xffd9a1,0,38,2));
+  for(const light of streetLights)light.name='street-light';
+  const lampBulb=new T.MeshBasicMaterial({color:0xd6cfb6});
+  const liveLamps=new Array(streetLights.length);
+  const liveDistances=new Float64Array(streetLights.length);
+  for(const light of streetLights)root.add(light);
   const poolMap=canvasTexture(64,(ctx,size)=>{
     const glow=ctx.createRadialGradient(32,32,0,32,32,32);
     glow.addColorStop(0,'rgba(255,231,183,.60)');glow.addColorStop(.38,'rgba(255,218,154,.27)');
     glow.addColorStop(1,'rgba(255,211,146,0)');ctx.fillStyle=glow;ctx.fillRect(0,0,size,size);
   });
   const lampPools=new T.InstancedMesh(new T.PlaneGeometry(12,11),new T.MeshBasicMaterial({
-    map:poolMap,transparent:true,blending:T.AdditiveBlending,depthWrite:false,opacity:.48
+    map:poolMap,transparent:true,blending:T.AdditiveBlending,depthWrite:false,opacity:.48,polygonOffset:true,polygonOffsetFactor:-1
   }),lampCount);
+  lampPools.name='street-light-pools';
   root.add(lampPools);
   for(let i=0;i<lampCount;i++) {
-    const t=i/(urban?80:24);
-    const p=pointAt(t,-(highway?16.4:12.4),0);
-    const tangent=route.getTangentAt(t);
-    const bench=new T.Group();bench.position.copy(p);bench.rotation.y=Math.atan2(tangent.x,tangent.z);
-    for(let n=0;n<4;n++) mesh(bench,new T.BoxGeometry(.1,.075,2),wood,[n*.11-.15,.48,0]);
-    for(const z of [-.72,.72]) {
-      mesh(bench,new T.BoxGeometry(.13,.47,.12),steel,[.05,.235,z]);
-      mesh(bench,new T.BoxGeometry(.12,.8,.12),steel,[-.25,.4,z]);
+    const length=route.getLength(),distance=(i+.46)*length/lampCount;
+    const crossing=crossings.find(j=>Math.abs(j.distance-distance)<10);
+    const t=(crossing?crossing.distance+(distance<crossing.distance?-11:11):distance)/length;
+    if(!urban||i%5===0) {
+      const p=pointAt(t,-(theme==='newyork'?13.9:highway?16.4:12.4),0);
+      const tangent=route.getTangentAt(t);
+      if(theme==='newyork')benches.push({x:p.x,z:p.z,y:.137,angle:Math.atan2(tangent.x,tangent.z)+Math.PI/2});
+      else {
+        const bench=new T.Group();bench.position.copy(p);bench.rotation.y=Math.atan2(tangent.x,tangent.z);
+        for(let n=0;n<4;n++)mesh(bench,new T.BoxGeometry(.1,.075,2),wood,[n*.11-.15,.48,0]);
+        for(const z of [-.72,.72]) {
+          mesh(bench,new T.BoxGeometry(.13,.47,.12),steel,[.05,.235,z]);
+          mesh(bench,new T.BoxGeometry(.12,.8,.12),steel,[-.25,.4,z]);
+        }
+        for(let n=0;n<3;n++)mesh(bench,new T.BoxGeometry(.08,.11,2),wood,[-.27,.68+n*.13,0]);
+        root.add(bench);
+      }
     }
-    for(let n=0;n<3;n++) mesh(bench,new T.BoxGeometry(.08,.11,2),wood,[-.27,.68+n*.13,0]);
-    root.add(bench);
-    const lamp=new T.Group();lamp.position.copy(pointAt(t,highway?16.8:12.8,0));
-    mesh(lamp,new T.CylinderGeometry(.035,.055,4.8,8),steel,[0,2.4,0]);
-    mesh(lamp,new T.BoxGeometry(.45,.16,.42),steel,[0,4.83,0]);
-    const bulb=mesh(lamp,new T.PlaneGeometry(.34,.30),new T.MeshBasicMaterial({color:0xffd590}),[0,4.735,0]);
-    bulb.rotation.x=Math.PI/2;
-    dummy.position.copy(lamp.position);dummy.position.y=.059;
+    const lamp=new T.Group();lamp.position.copy(pointAt(t,highway?(i%2?-14:14):12.8,0));
+    const roadSide=lamp.position.clone().sub(pointAt(t,0,0)).normalize().negate();
+    lamp.rotation.y=Math.atan2(-roadSide.z,roadSide.x);
+    const lampHeight=urban?6.4:4.8;
+    mesh(lamp,new T.CylinderGeometry(.039,.071,lampHeight,10),steel,[0,lampHeight/2,0]);
+    if(urban) {
+      mesh(lamp,new T.CylinderGeometry(.10,.14,.50,10),steel,[0,.25,0]);
+      beam(lamp,[0,lampHeight-.55,0],[1.42,lampHeight+.29,0],.047,steel);
+    }
+    const luminaire=urban?[1.55,lampHeight+.32,0]:[0,lampHeight+.03,0];
+    mesh(lamp,new T.BoxGeometry(.45,.16,.30),steel,luminaire);
+    const bulb=mesh(lamp,new T.BoxGeometry(.36,.036,.235),lampBulb,[luminaire[0],luminaire[1]-.09,0]);
+    bulb.castShadow=false;
+    dummy.position.copy(lamp.position).addScaledVector(roadSide,urban?2.35:1.45);
+    dummy.position.y=.064;
     dummy.rotation.set(-Math.PI/2,lamp.rotation.y,0,'YXZ');dummy.scale.setScalar(1);dummy.updateMatrix();
     lampPools.setMatrixAt(i,dummy.matrix);
+    lamp.updateMatrix();
+    lampPositions.push(new T.Vector3(luminaire[0],luminaire[1]-.20,0).applyMatrix4(lamp.matrix));
     root.add(lamp);
   }
 
-  const walkers = [];
-  const skinColors = [0xb18463,0x805940,0xe0b99b];
+  const walkers=[];
+  const skinColors=[0xb18463,0x805940,0xe0b99b,0x593927,0xc28d6c];
+  const peopleColors=[0x41526c,0x8b675c,0xbba88a,0x5e6e59,0x3a3c41,0x976249,0xd2c7b2,0x6e7c8b];
+  const trousersColors=[0x333941,0x4a4b49,0x343a52,0x6c6553];
   function person(index) {
-    const group = new T.Group();
-    const skin=material(skinColors[index%3],.88);
-    const shirt=material([0x41526c,0x8b675c,0xbba88a,0x5e6e59][index%4]);
-    const trousers=material([0x333941,0x4a4b49,0x343a52][index%3]);
-    const shoes=material(0x292a29,.85);
-    const head=mesh(group,new T.SphereGeometry(.105,12,10),skin,[0,1.58,0]);head.scale.set(.85,1.18,.92);
-    const hair=mesh(group,new T.SphereGeometry(.108,12,8,0,Math.PI*2,0,Math.PI*.57),material(0x35291f),[0,1.63,0]);
-    hair.scale.set(.87,.86,.97);
-    const torso=mesh(group,new T.CapsuleGeometry(.15,.31,4,10),shirt,[0,1.21,0]);torso.scale.set(1,.95,.67);
-    mesh(group,new T.SphereGeometry(.125,10,8),trousers,[0,.89,0]).scale.set(1.28,.87,.8);
+    const group=new T.Group(),proxy=new T.Group();group.add(proxy);
+    const skin=material(skinColors[index%skinColors.length],.88);
+    const shirt=material(peopleColors[index%peopleColors.length]);
+    const trousers=material(trousersColors[index%trousersColors.length]);
+    const shoes=material(index%4===0?0xafaaa0:0x292525,.85),hair=material([0x33261e,0x222024,0x6d4d33,0x302526][index%4]);
+    const build=.88+random()*.27,height=.89+random()*.24;
+    const upper=new T.Group();upper.position.y=.875;proxy.add(upper);
+    const head=mesh(upper,new T.SphereGeometry(1,12,10),skin,[0,.695,.016]);head.scale.set(.087,.117,.094);
+    const hairstyle=mesh(upper,new T.SphereGeometry(1,12,8,0,Math.PI*2,0,Math.PI*(index%3===0?.63:.46)),hair,[0,.725,.007]);
+    hairstyle.scale.set(.093,.102,.093);
+    const nose=mesh(upper,new T.SphereGeometry(1,8,6),skin,[0,.689,.106]);nose.scale.set(.024,.028,.025);
+    for(const side of [-1,1]){
+      const ear=mesh(upper,new T.SphereGeometry(1,8,6),skin,[side*.087,.681,.014]);ear.scale.set(.016,.028,.019);
+    }
+    mesh(upper,new T.CylinderGeometry(.040,.051,.10,8),skin,[0,.572,.010]);
+    const torso=mesh(upper,new T.CapsuleGeometry(.148,.25,4,10),shirt,[0,.303,0]);torso.scale.set(1.19,.96,.61);
+    const waist=mesh(upper,new T.CapsuleGeometry(.114,.10,3,8),trousers,[0,.044,0]);waist.scale.set(1.33,.78,.66);
+    if(index%5===0) {
+      const backpack=mesh(upper,new T.CapsuleGeometry(.124,.18,4,8),material(0x443d35),[0,.30,-.112]);
+      backpack.scale.set(1,.92,.55);
+    } else if(index%5===1) {
+      const coat=mesh(upper,new T.CapsuleGeometry(.147,.27,3,8),shirt,[0,.10,0]);
+      coat.scale.set(1.12,.79,.66);
+    }
     const limbs=[];
     for(const side of [-1,1]) {
-      const leg=new T.Group();leg.position.set(side*.088,.88,0);
-      mesh(leg,new T.CapsuleGeometry(.056,.63,4,8),trousers,[0,-.35,0]);
-      mesh(leg,new T.BoxGeometry(.10,.085,.22),shoes,[0,-.79,.04]);
-      const arm=new T.Group();arm.position.set(side*.19,1.39,0);
-      mesh(arm,new T.CapsuleGeometry(.047,.22,4,8),shirt,[0,-.12,0]);
-      mesh(arm,new T.CapsuleGeometry(.033,.21,3,8),skin,[0,-.35,0]);
-      mesh(arm,new T.SphereGeometry(.038,8,6),skin,[0,-.49,0]);
-      group.add(leg,arm);limbs.push({leg,arm,side});
+      const leg=new T.Group();leg.position.set(side*.086,.875,0);
+      mesh(leg,new T.CapsuleGeometry(.061,.25,3,8),trousers,[0,-.19,0]);
+      const shin=new T.Group();shin.position.y=-.423;leg.add(shin);
+      mesh(shin,new T.CapsuleGeometry(.047,.27,3,8),trousers,[0,-.186,0]);
+      const shoe=mesh(shin,new T.CapsuleGeometry(.047,.124,3,8),shoes,[0,-.393,.043]);
+      shoe.rotation.x=Math.PI/2;shoe.scale.z=.76;
+      const arm=new T.Group();arm.position.set(side*.174,.438,0);arm.rotation.z=side*.09;
+      mesh(arm,new T.CapsuleGeometry(.047,.19,4,8),shirt,[side*.019,-.128,0]);
+      const forearm=new T.Group();forearm.position.y=-.274;arm.add(forearm);
+      mesh(forearm,new T.CapsuleGeometry(.033,.17,4,8),index%3===0?skin:shirt,[side*.027,-.104,.009]);
+      mesh(forearm,new T.SphereGeometry(.033,8,6),skin,[side*.028,-.216,.025]);
+      proxy.add(leg);upper.add(arm);limbs.push({leg,shin,arm,forearm,side});
     }
+    proxy.scale.set(build,height,build);
     root.add(group);
-    walkers.push({group,limbs,t:regional?profile.start+(index*17-90)/route.getLength():index/11,offset:index%2?(highway?13.8:9.2):-(highway?13.8:9.2),speed:(.9+random()*.55)/route.getLength(),direction:index%3===0?-1:1,pace:1,yieldOffset:0,phase:random()*6});
+    const width=urban?12.45+random()*1.28:highway?16.8:9.2;
+    walkers.push({group,proxy,upper,limbs,variant:(index*11+5)%pedestrianVariants,lane:0,
+      yaw:null,requested:false,t:regional?profile.start+(index*(theme==='newyork'?6.6:urban?8.6:25)-75)/route.getLength():index/11,
+      offset:index%2?width:-width,speed:(.82+random()*.78)/route.getLength(),direction:index%3===0?-1:1,
+      standing:urban&&index%11===0,pace:1,yieldOffset:0,phase:random()*6});
   }
-  for(let i=0;i<(urban?30:regional?4:desert?4:11);i++) person(i);
+  for(let i=0;i<(theme==='newyork'?48:urban?32:regional?6:desert?4:11);i++)person(i);
 
   const animals=[];
   for(let index=0;index<(regional?(theme==='india'?2:0):6);index++) {
@@ -371,7 +449,7 @@ export function createPark(theme='india',onTexturesReady) {
     animals.push({group,legs,tail,t:.1+index*.14,phase:random()*6});
   }
 
-  if(highway&&!urban) {
+  if(highway&&!regional) {
     const hillShape=new T.SphereGeometry(1,34,20);
     const hillVertices=hillShape.attributes.position;
     for(let i=0;i<hillVertices.count;i++){
@@ -447,19 +525,64 @@ export function createPark(theme='india',onTexturesReady) {
   rainGeometry.setAttribute('position',new T.BufferAttribute(rainPositions,3));
   const rain=new T.LineSegments(rainGeometry,new T.LineBasicMaterial({color:0xb8cad8,transparent:true,opacity:.38,depthWrite:false}));root.add(rain);
 
-  const batches=batchPark(root,[...walkers,...animals].map(actor=>actor.group).concat(region?.actors??[]));
+  const batches=batchPark(root,walkers.map(actor=>actor.proxy).concat(animals.map(actor=>actor.group),region?.actors??[]));
+  let detailedTrees=[];
+  let foliageShadows=false,pedestrianDetailRange=76;
+  let loadPedestrian,redrawPedestrians,disposed=false;
+  function setPedestrianLoader(load,redraw) {
+    loadPedestrian=load;redrawPedestrians=redraw;
+  }
+  function requestPedestrian(walker) {
+    walker.requested=true;
+    loadPedestrian(walker.variant).then(person=>{
+      if(disposed)return;
+      walker.detail=createPedestrianDetail(person,walker.group,walker.phase);
+      redrawPedestrians();
+    }).catch(error=>console.warn('Pedestrian model unavailable',error));
+  }
+  function installProps([tree,bench,planter]) {
+    const visibleTrees=theme==='newyork'?treePositions.filter(item=>item.street||item.seed<.48):treePositions.filter(item=>item.seed<.34);
+    const replaced=new Set(visibleTrees);
+    // Keep the original canopy in distant areas while replacing the close and curbside trees.
+    for(const [index,item] of treePositions.entries())if(replaced.has(item)) {
+      dummy.position.set(item.x,-1000,item.z);dummy.updateMatrix();
+      trunks.setMatrixAt(index,dummy.matrix);
+      for(let i=0;i<5;i++)branches.setMatrixAt(index*5+i,dummy.matrix);
+      if(!item.street)for(let i=0;i<8;i++)crowns.setMatrixAt(index*8+i,dummy.matrix);
+    }
+    for(const mesh of [trunks,branches,crowns])mesh.instanceMatrix.needsUpdate=true;
+    detailedTrees=instanceStreetAsset(root,tree,visibleTrees.map(item=>({...item,
+      angle:item.seed*6.28,width:.91+item.seed*.16,tint:item.street?0xf0f4df:0xe7efd9,
+      y:item.street?.135:0
+    })),{castShadow:foliageShadows});
+    if(theme==='newyork') {
+      const cityBenches=benches.filter(item=>!region.occupied(item.x,item.z,.45));
+      instanceStreetAsset(root,bench,cityBenches,{height:.88});
+      const entryPlanters=[];
+      for(let distance=42,index=0;distance<route.getLength()-35;distance+=78,index++) {
+        if(crossings.some(j=>Math.abs(j.distance-distance)<16))continue;
+        const t=distance/route.getLength(),point=pointAt(t,(index%2===0?-1:1)*14.05,.141);
+        const tangent=route.getTangentAt(t);
+        if(!region.occupied(point.x,point.z,.65))entryPlanters.push({x:point.x,y:point.y,z:point.z,angle:Math.atan2(tangent.x,tangent.z)+Math.PI/2});
+      }
+      instanceStreetAsset(root,planter,entryPlanters,{height:.61});
+    }
+  }
   let isNight=false,isRain=false;
   function weather(night,raining) {
     isNight=night;isRain=raining;
+    region?.setNight(night);
+    lampBulb.color.setHex(night?0xffcb76:0xd6cfb6).multiplyScalar(night?4.1:1);
+    for(const light of streetLights)light.intensity=night?235:0;
     moon.visible=stars.visible=night;
     setSkyWeather(sky,night,raining);
-    rain.visible=raining;lampPools.visible=night;lampPools.material.opacity=raining?.66:.46;
+    rain.visible=raining;lampPools.visible=night;lampPools.material.opacity=raining?.47:.36;
     asphalt.setRain(raining);
     sun.color.setHex(night?0x93b3ec:0xffeed4);
     sun.intensity=night?.32:raining?.72:2.65;
-    ambient.intensity=night?.32:raining?.85:1.0;
+    ambient.intensity=night?(urban?.51:.39):raining?.85:urban?1.24:1.0;
     ambient.color.setHex(night?0x7492bc:raining?0x9ba8b4:0xc7d7ea);
-    return new T.FogExp2(night?0x0d1726:raining?0x88949c:0xa6b9c5,raining?.006:night?.0033:.0018);
+    return new T.FogExp2(night?0x0d1726:raining?0x88949c:0xa6b9c5,raining?.0048:night?.0033:regional&&!urban?.00132:.0018);
   }
 
   const shadowRight=new T.Vector3(),shadowUp=new T.Vector3();
@@ -481,6 +604,22 @@ export function createPark(theme='india',onTexturesReady) {
     sky.material.uniforms.cloudTime.value=time*.008;
     moon.position.copy(moonlight).multiplyScalar(3.4).add(camera.position);
     stars.position.set(position.x,0,position.z);
+    if(isNight) {
+      liveDistances.fill(Infinity);
+      for(const lamp of lampPositions) {
+        const distance=(lamp.x-position.x)**2+(lamp.z-position.z)**2;
+        const rank=liveDistances.findIndex(value=>distance<value);
+        if(rank<0)continue;
+        for(let i=liveLamps.length-1;i>rank;i--) {
+          liveLamps[i]=liveLamps[i-1];liveDistances[i]=liveDistances[i-1];
+        }
+        liveLamps[rank]=lamp;liveDistances[rank]=distance;
+      }
+      for(let i=0;i<streetLights.length;i++) {
+        streetLights[i].position.copy(liveLamps[i]);
+        streetLights[i].intensity=235*(1-T.MathUtils.smoothstep(Math.sqrt(liveDistances[i]),24,37));
+      }
+    }
     for(const walker of walkers) {
       const dx=walker.group.position.x-position.x,dz=walker.group.position.z-position.z;
       const along=dx*Math.sin(position.heading??0)+dz*Math.cos(position.heading??0);
@@ -488,21 +627,56 @@ export function createPark(theme='india',onTexturesReady) {
       const speed=position.speed??0;
       const yielding=Math.abs(speed)>1&&along*Math.sign(speed)>-1&&Math.abs(along)<Math.min(19,3+Math.abs(speed)*1.2)&&Math.abs(across)<3.3;
       const smooth=1-Math.exp(-step*4);
-      walker.pace+=((yielding?.18:1)-walker.pace)*smooth;
+      const junction=urban&&crossings.find(j=>Math.abs(j.t-walker.t)*route.getLength()<11);
+      const distanceToCrossing=junction?(junction.t-walker.t)*walker.direction*route.getLength():Infinity;
+      const crossingRed=junction&&(time+junction.t*20)%26<16&&distanceToCrossing>6.7;
+      walker.pace+=((walker.standing||crossingRed?0:yielding?.18:1)-walker.pace)*smooth;
       walker.yieldOffset+=((yielding?1.35:0)-walker.yieldOffset)*smooth;
       walker.t+=step*walker.speed*walker.direction*walker.pace;
       if(!route.closed&&(walker.t<0||walker.t>1))walker.direction*=-1;
       walker.t=route.closed?(walker.t%1+1)%1:T.MathUtils.clamp(walker.t,0,1);
-      const p=pointAt(walker.t,walker.offset+Math.sign(walker.offset)*walker.yieldOffset);
+      const passing=urban&&!walker.standing&&walkers.some(other=>other.direction!==walker.direction
+        &&Math.abs(other.offset-walker.offset)<.60
+        &&(other.t-walker.t)*walker.direction>0&&Math.abs(other.t-walker.t)*route.getLength()<2.75);
+      walker.lane+=((passing?-walker.direction*.29:0)-walker.lane)*(1-Math.exp(-step*3.5));
+      const p=pointAt(walker.t,walker.offset+walker.lane+Math.sign(walker.offset)*walker.yieldOffset);
+      if(urban&&!walker.standing&&Math.hypot(p.x-position.x,p.z-position.z)>440) {
+        walker.t=T.MathUtils.clamp(region.progress+(walker.direction*(100+Math.abs(walker.offset)*10)+walker.phase%6*23)/route.getLength(),0,1);
+        p.copy(pointAt(walker.t,walker.offset));
+      }
       const direction=route.getTangentAt(walker.t);
       walker.phase+=step*walker.speed*route.getLength()*5.2*walker.pace;
+      const wantedYaw=Math.atan2(direction.x,direction.z)+(walker.direction<0?Math.PI:0)
+        +(walker.standing?Math.sign(walker.offset)*(.78+.20*Math.sin(time*.47+walker.phase)):passing?-.12:0);
+      if(walker.yaw===null||step===0)walker.yaw=wantedYaw;
+      else {
+        const turn=Math.atan2(Math.sin(wantedYaw-walker.yaw),Math.cos(wantedYaw-walker.yaw));
+        walker.yaw+=turn*(1-Math.exp(-step*8));
+      }
       walker.group.position.copy(p);
-      walker.group.rotation.y=Math.atan2(direction.x,direction.z)+(walker.direction<0?Math.PI:0);
+      walker.group.rotation.y=walker.yaw;
       const swing=Math.sin(walker.phase)*walker.pace;
-      walker.group.position.y=.015+Math.abs(swing)*.012;
+      const nearCrossing=junction?Math.abs(junction.t-walker.t)*route.getLength():100;
+      const sidewalkHeight=urban?.133*T.MathUtils.smoothstep(nearCrossing,6.4,8.1):.014;
+      walker.group.position.y=sidewalkHeight+Math.abs(swing)*.017;
+      const distance=Math.hypot(p.x-position.x,p.z-position.z);
+      if(loadPedestrian&&!walker.requested&&distance<pedestrianDetailRange+24)requestPedestrian(walker);
+      if(walker.detail) {
+        const nearby=distance<pedestrianDetailRange;
+        walker.detail.figure.visible=nearby;walker.proxy.visible=!nearby;
+        if(nearby) {
+          walker.group.position.y=sidewalkHeight;
+          walker.detail.update(step,walker.pace,walker.speed*route.getLength());
+        }
+      }
+      walker.upper.rotation.y=swing*.09;
+      walker.upper.rotation.z=swing*.043;
       for(const limb of walker.limbs) {
-        limb.leg.rotation.x=swing*.42*limb.side;
-        limb.arm.rotation.x=-swing*.33*limb.side;
+        const stride=swing*limb.side;
+        limb.leg.rotation.x=stride*.42;
+        limb.shin.rotation.x=Math.max(0,-stride)*.53;
+        limb.arm.rotation.x=-stride*.31;
+        limb.forearm.rotation.x=-.12-Math.max(0,stride)*.31;
       }
     }
     animals.forEach((animal,index)=>{
@@ -531,7 +705,7 @@ export function createPark(theme='india',onTexturesReady) {
   function collision(x,z) {
     if(railSamples.length&&distanceToRail(x,z)<1.03)return true;
     if(region) {
-      if(region.collision(x,z))return true;
+      if(region.collision(x,z)||terrainHeight(x,z)>.20)return true;
       for(const tree of treePositions)if((tree.x-x)**2+(tree.z-z)**2<2.2)return true;
       return false;
     }
@@ -547,7 +721,10 @@ export function createPark(theme='india',onTexturesReady) {
       sun.shadow.map?.dispose();sun.shadow.map=null;
       sun.shadow.mapSize.set(preset.shadow,preset.shadow);sun.shadow.needsUpdate=true;
     }
-    crowns.castShadow=preset.foliageShadows;
+    pedestrianDetailRange=preset.shadow>1024?91:preset.shadow>512?76:58;
+    foliageShadows=preset.foliageShadows;
+    crowns.castShadow=foliageShadows;
+    for(const tree of detailedTrees)tree.castShadow=foliageShadows;
     rainGeometry.setDrawRange(0,preset.rain);
     sky.material.uniforms.cloudOctaves.value=preset.shadow>1024?6:preset.shadow>512?5:4;
   }
@@ -557,12 +734,14 @@ export function createPark(theme='india',onTexturesReady) {
     return {x:point.x,z:point.z,heading:Math.atan2(tangent.x,tangent.z)};
   }
   function dispose() {
-    const geometries=new Set(),materials=new Set(),textures=new Set();
+    disposed=true;
+    const geometries=new Set(),materials=new Set(),textures=new Set(texturesLoaded.values());
     root.traverse(object=>{
-      if(object.geometry)geometries.add(object.geometry);
+      if(object.geometry&&!isSharedStreetAsset(object.geometry))geometries.add(object.geometry);
+      if(object.isSkinnedMesh)object.skeleton.dispose();
       if(object.isInstancedMesh)object.dispose();
       const list=Array.isArray(object.material)?object.material:[object.material];
-      for(const material of list)if(material) {
+      for(const material of list)if(material&&!isSharedStreetAsset(material)) {
         materials.add(material);
         for(const value of Object.values(material))if(value?.isTexture)textures.add(value);
       }
@@ -574,5 +753,5 @@ export function createPark(theme='india',onTexturesReady) {
     root.removeFromParent();
   }
   weather(false,false);
-  return {root,route,dispose,daylight,roadDistance,onRoad:region?((x,z)=>region.network.onRoad(x,z)||!!region.interaction({x,z})):((x,z)=>roadDistance(x,z)<roadHalfWidth+.1),mapRoads:region?.mapRoads,shuttleStops:region?.shuttleStops,cameraBlocked:region?.occupied,interaction:region?.interaction,hitTraffic:region?.hitTraffic,resetTraffic:region?.resetTraffic,update,weather,spawn,collision,quality,roadHalfWidth,theme,length:route.getLength(),stats:batches.stats};
+  return {root,route,dispose,setPedestrianLoader,installProps,daylight,roadDistance,onRoad:region?((x,z)=>region.network.onRoad(x,z)||!!region.interaction({x,z})):((x,z)=>roadDistance(x,z)<roadHalfWidth+.1),mapRoads:region?.mapRoads,shuttleStops:region?.shuttleStops,cameraBlocked:region?.occupied,interaction:region?.interaction,hitTraffic:region?.hitTraffic,resetTraffic:region?.resetTraffic,update,weather,spawn,collision,quality,roadHalfWidth,theme,length:route.getLength(),stats:batches.stats};
 }

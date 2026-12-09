@@ -53,7 +53,10 @@
   <section class="drive-hud" aria-label="Test drive controls" hidden>
     <div class="drive-top">
       <button type="button" data-exit-drive aria-label="Return to car">←</button>
-      <span class="drive-model" data-drive-model></span>
+      <div class="drive-title">
+        <span class="drive-model" data-drive-model></span>
+        <span class="drive-location" data-drive-location></span>
+      </div>
       <div class="drive-toolbar">
         <button type="button" data-theme aria-label="Choose route" aria-controls="drive-routes" aria-expanded="false"></button>
         <button type="button" data-settings aria-label="Drive settings" aria-controls="drive-settings" aria-expanded="false"></button>
@@ -113,7 +116,7 @@
       if (retry && event.key === 'Enter') location.reload();
     });
     const watchdog = setTimeout(() => offerRetry('The 3D model is taking longer than expected.'), 12000);
-    import('/scene-7W2VPL4D.js').then(scene => scene.start()).then(() => {
+    import('/scene-2HBUIDNJ.js').then(scene => scene.start()).then(() => {
       retry = false;
       statusMessage.textContent = '';
     }).catch(error => {

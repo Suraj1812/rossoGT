@@ -309,7 +309,9 @@ h1[data-vehicle="lamborghini"] { font-size:clamp(36px,8.5vmin,93px); }
 .route-panel button small { color:#c3d0d9;font-size:10px;white-space:nowrap; }
 .drive-hud .route-panel button svg { width:17px;height:17px;display:block; }
 .drive-top { position:absolute;justify-content:flex-start;flex-wrap:nowrap; }
-.drive-model { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.drive-title { display:grid; min-width:0; gap:4px; }
+.drive-model, .drive-location { min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.drive-location { color:#e7dbc0; font:650 clamp(10px,1.1vw,13px)/1.15 system-ui,sans-serif; letter-spacing:.025em; text-shadow:0 1px 5px #111e; }
 .drive-map { top:70px;opacity:.78; }
 .drive-hud button:not([data-quality]):not(.steering-pad)[aria-pressed="true"] { color:#e8cb89;border-color:#e8cb8966; }
 .speedometer { border:1px solid #ffffff2b;border-radius:9px;min-width:141px; }

@@ -3,9 +3,10 @@ import {createTyreTrail} from './tyre-trail.js';
 import {createSuspension,stepSuspension} from './drive-suspension.js';
 import * as T from './vendor/three.module.js';
 import {createPark} from './park.js';
+import {loadStreetAssets} from './street-assets.js';
 import {createDriveAudio} from './drive-audio.js';
 import {startActivity,advanceActivity} from './drive-activities.js';
-import {stepVehicle,resolveSceneryContact} from './drive-physics.js';
+import {stepVehicle,resolveSceneryContact,resolveVehicleImpact} from './drive-physics.js';
 import {driveSpecs,readPowertrain} from './drive-specs.js';
 import {createDriver} from './driver.js';
 import {createDriveSession,interactSession,stepDriveSession} from './drive-session.js';
@@ -13,7 +14,7 @@ import {createCabinLighting} from './cabin-lighting.js';
 import {createDriveQuality} from './drive-quality.js';
 import {createDriveMap} from './drive-map.js';
 import {initDriveIcons,setDriveIcon} from './drive-icons.js';
-import {driveRoutes,makeDriveRoute} from './drive-routes.js';
+import {defaultDriveTheme,driveRoutes,makeDriveRoute} from './drive-routes.js';
 
 export function createDrive(renderer,scene,onExit) {
   const ui=document.querySelector('.drive-hud');
@@ -24,7 +25,7 @@ export function createDrive(renderer,scene,onExit) {
   const modelText=ui.querySelector('[data-drive-model]');
   const pauseButton=ui.querySelector('[data-resume]');
   const audio=createDriveAudio();
-  const camera=new T.PerspectiveCamera(49,1,.04,900);
+  const camera=new T.PerspectiveCamera(49,1,.06,1550);
   const keys=new Set();
   const touchControls=new Set();
   const forward=new T.Vector3();
@@ -32,6 +33,7 @@ export function createDrive(renderer,scene,onExit) {
   let chaseHeading=0;
   let spec=driveSpecs.ferrari;
   let park;
+  let streetAssets;
   let model;
   let driver;
   let session=createDriveSession();
@@ -52,9 +54,7 @@ export function createDrive(renderer,scene,onExit) {
   const environments=new Map();
   let quality;
   let minimap;
-  const themes=Object.keys(driveRoutes).filter(id=>!driveRoutes[id].legacy);
-  const worlds=new Map();
-  let themeIndex=0;
+  const themes=[defaultDriveTheme,...Object.keys(driveRoutes).filter(id=>id!==defaultDriveTheme&&!driveRoutes[id].legacy)];
   let renderWidth=0,renderHeight=0,pausedFrameDrawn=false;
   let analogSteering=0;
   const previousPosition={x:0,z:0};
@@ -63,6 +63,7 @@ export function createDrive(renderer,scene,onExit) {
   const lampNames=new Set(['Taillight_Glass','Meshesredlight1Mtl','Red_Lights','Material.002']);
   let brakeLights=false;
   let suspension=createSuspension();
+  let impactCooldown=0;
   const tyreTrail=createTyreTrail();
   let cabinSway=0;
   const contactCanvas=document.createElement('canvas');contactCanvas.width=contactCanvas.height=128;
@@ -132,6 +133,7 @@ export function createDrive(renderer,scene,onExit) {
     if(!park || !running) return;
     redrawPausedFrame();
     scene.fog=park.weather(night,raining);
+    park.update(elapsed,0,state,camera);
     scene.background=null;
     const weatherKey=night?'night':raining?'rain':'day';
     if(!environments.has(weatherKey)) {
@@ -171,7 +173,7 @@ export function createDrive(renderer,scene,onExit) {
     contact.position.set(state.x,.052,state.z);
     contact.rotation.set(-Math.PI/2,state.heading,0,"YXZ");
     chaseHeading=state.heading;
-    suspension=createSuspension();
+    suspension=createSuspension();impactCooldown=0;
     for(const part of model.parts)if(part.name.includes("wheel_"))part.group.position.copy(part.center);
     setBrakeLights(false);
     positionCamera(0);
@@ -184,21 +186,16 @@ export function createDrive(renderer,scene,onExit) {
     clearControls();
   }
 
-  function begin(vehicle,{id,name}) {
+  function begin(vehicle,{id,name},theme=defaultDriveTheme) {
     audio.start().catch(error=>console.warn('Audio unavailable',error));
-    if(!park) {
-      park=createPark(themes[themeIndex],redrawPausedFrame);worlds.set(themes[themeIndex],park);
-      park.root.visible=false;
-      scene.add(park.root);
-      quality=createDriveQuality(renderer,park,ui.querySelector('[data-quality]'));
-      minimap=createDriveMap(ui.querySelector('[data-drive-map]'),park.route,park.mapRoads);
-    }
+    loadWorld(Object.hasOwn(driveRoutes,theme)?theme:defaultDriveTheme);
     saved={
       background:scene.background,fog:scene.fog,environment:scene.environment,
       intensity:scene.environmentIntensity,exposure:renderer.toneMappingExposure,
       shadow:renderer.shadowMap.enabled,ratio:renderer.getPixelRatio(),size:renderer.getSize(new T.Vector2()),
       lights:scene.children.filter(child=>child.isLight).map(light=>[light,light.visible])
     };
+    quality.setPark(park);
     for(const [light] of saved.lights) light.visible=false;
     renderer.shadowMap.enabled=true;
     renderer.shadowMap.type=T.PCFSoftShadowMap;
@@ -325,24 +322,47 @@ export function createDrive(renderer,scene,onExit) {
     const length=document.createElement('small');length.textContent=(makeDriveRoute(name).curve.getLength()/1000).toFixed(1)+' km';
     setDriveIcon(glyph,profile.icon,profile.name);glyph.setAttribute('aria-hidden','true');
     option.append(glyph,label,length);routeOptions.append(option);
-    option.setAttribute('aria-pressed',String(name===themes[themeIndex]));
+    option.setAttribute('aria-pressed',String(name===defaultDriveTheme));
     option.addEventListener('click',()=>{
       setTheme(name);closePanels();routeButton.focus();
       const url=new URL(location.href);url.searchParams.set('theme',name);history.replaceState(null,'',url);
     });
   }
-  function setTheme(name) {
-    const index=themes.indexOf(name);if(!driveRoutes[name]||!running)return;
-    if(!worlds.has(name)) {
-      // Retain one detailed destination, not four complete GPU worlds.
-      tyreTrail.mesh.removeFromParent();contact.removeFromParent();waypoint.removeFromParent();park.root.visible=false;park.dispose();worlds.clear();
-      const world=createPark(name,redrawPausedFrame);world.root.visible=false;scene.add(world.root);worlds.set(name,world);
+  function refreshStreetDetails() {
+    if(running)park.update(elapsed,0,state,camera);
+    redrawPausedFrame();
+  }
+  function loadWorld(name) {
+    if(park?.theme!==name) {
+      if(park) {
+        tyreTrail.mesh.removeFromParent();contact.removeFromParent();waypoint.removeFromParent();
+        park.dispose();
+      }
+      park=createPark(name,redrawPausedFrame);
+      park.root.visible=false;
+      scene.add(park.root);
+      const world=park;
+      if(name===defaultDriveTheme||name==='japan') {
+        streetAssets??=loadStreetAssets();
+        world.setPedestrianLoader(streetAssets.person,refreshStreetDetails);
+        streetAssets.props.then(props=>{
+          if(park!==world)return;
+          world.installProps(props);refreshStreetDetails();
+        }).catch(error=>console.warn('Street models unavailable',error));
+      }
+      minimap=createDriveMap(ui.querySelector('[data-drive-map]'),park.route,park.mapRoads);
     }
-    if(index>=0)themeIndex=index;park.root.visible=false;park=worlds.get(name);park.root.visible=true;
-    quality.setPark(park);minimap=createDriveMap(ui.querySelector('[data-drive-map]'),park.route,park.mapRoads);
+    if(!quality)quality=createDriveQuality(renderer,park,ui.querySelector('[data-quality]'));
     routeButton.title=driveRoutes[name].name+' · choose route';
+    ui.querySelector('[data-drive-location]').textContent=driveRoutes[name].name;
     for(const button of routeOptions.children)button.setAttribute('aria-pressed',String(button.dataset.routeOption===name));
-    reset();elapsed=0;previous=undefined;updateWeather();
+  }
+  function setTheme(name) {
+    if(!running||!Object.hasOwn(driveRoutes,name)||name===park.theme)return;
+    loadWorld(name);
+    park.root.visible=true;
+    quality.setPark(park);
+    elapsed=0;previous=undefined;reset();updateWeather();
   }
   function interact(){interactSession(session,park.interaction?.(state),state.speed);}
   interactionButton.addEventListener('click',interact);
@@ -493,20 +513,29 @@ export function createDrive(renderer,scene,onExit) {
       }
       fuelGauge.value=session.fuel;fuelGauge.setAttribute('aria-valuetext',Math.round(session.fuel*100)+' percent');
       const speedBefore=state.speed;
-      let impact=false;
+      let impact=0;
+      impactCooldown=Math.max(0,impactCooldown-delta);
+      const blocked=(x,z)=>{
+        const noseX=Math.sin(state.heading)*1.21,noseZ=Math.cos(state.heading)*1.21;
+        return park.collision(x,z)||park.collision(x+noseX,z+noseZ)||park.collision(x-noseX,z-noseZ);
+      };
       // Check guardrails in substeps, including at 420 km/h on a slow frame.
-      const steps=Math.max(1,Math.ceil(Math.abs(state.speed)*delta/.65));
+      const steps=Math.max(1,Math.ceil((Math.abs(state.speed)+Math.hypot(state.slideX??0,state.slideZ??0))*delta/.55));
       for(let step=0;step<steps;step++) {
         previousPosition.x=state.x;
         previousPosition.z=state.z;
         stepVehicle(state,controls,delta/steps,park.onRoad(state.x,state.z),raining?.8:1);
-        if(park.collision(state.x,state.z)) {
-          impact=Math.abs(state.speed)>1;
-          resolveSceneryContact(state,previousPosition,park.collision);
+        if(blocked(state.x,state.z)) {
+          const beforeContact=state.speed;
+          resolveSceneryContact(state,previousPosition,blocked);
+          impact=Math.max(impact,Math.abs(beforeContact-state.speed));
           break;
         }
-        const hits=park.hitTraffic?.(state);
-        if(hits){impact=true;state.speed*=.94**hits;}
+        park.hitTraffic?.(state,contact=>{
+          const impulse=resolveVehicleImpact(state,contact);
+          impact=Math.max(impact,impulse);
+          return impulse;
+        });
       }
       const acceleration=delta>0?(state.speed-speedBefore)/delta:0;
       const paved=park.onRoad(state.x,state.z);
@@ -531,7 +560,7 @@ export function createDrive(renderer,scene,onExit) {
       tyreTrail.update(delta,state,raining,paved,camera);
       park.update(elapsed,delta,state,camera);
       if(activity&&!activity.complete){
-        advanceActivity(activity,state,delta,acceleration,impact);
+        advanceActivity(activity,state,delta,acceleration,impact>1);
         if(objective.textContent!==activity.message)objective.textContent=activity.message;
         showWaypoint();
         if(activity.complete)activitySelect.value='';
@@ -541,7 +570,7 @@ export function createDrive(renderer,scene,onExit) {
       const speed=Math.round(Math.abs(state.speed)*3.6);
       updateCabin(steeringTurn(),{speed,gear,revs,brake:controls.brake});
       audio.update(revs,controls.forward,state.speed,raining,paved,cabin);
-      if(impact)audio.impact(Math.abs(speedBefore),cabin);
+      if(impact>1&&impactCooldown===0){audio.impact(impact,cabin);impactCooldown=.27;}
       speedText.textContent=String(speed).padStart(3,'0');
       gearText.textContent=gear;
       revBar.style.transform='scaleX('+revs+')';

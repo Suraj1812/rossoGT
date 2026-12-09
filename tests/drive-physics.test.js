@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {stepVehicle} from '../src/drive-physics.js';
+import {resolveVehicleImpact,stepVehicle} from '../src/drive-physics.js';
 import {driveSpecs,readPowertrain} from '../src/drive-specs.js';
 import {createRoadIndex,makeDriveRoute} from '../src/drive-routes.js';
 
@@ -112,4 +112,20 @@ test('body springs settle at comparable pitch across frame rates',async()=>{
     return s.pitch.value;
   }
   assert.ok(Math.abs(simulate(30)-simulate(120))<.001);
+});
+
+test('vehicle impacts transfer more momentum from heavy traffic while preserving a scrape',()=>{
+ const car={x:0,z:0,heading:0,velocity:1,massRatio:1.1,halfWidth:1,halfLength:2.3};
+ const rearEnd={...parked(),z:-4,speed:23};
+ const truckHit={...rearEnd};
+ assert(resolveVehicleImpact(rearEnd,car)>0);
+ assert(resolveVehicleImpact(truckHit,{...car,massRatio:4.4})>0);
+ assert(truckHit.speed<rearEnd.speed);
+ const scrape={...parked(),x:-1.8,z:-2.6,heading:.2,speed:20};
+ assert(resolveVehicleImpact(scrape,car)>0);
+ assert(scrape.speed>18);
+ assert(scrape.slideX<0);
+ const slip=scrape.slideX;
+ stepVehicle(scrape,input(),1/60,true);
+ assert(Math.abs(scrape.slideX)<Math.abs(slip));
 });
