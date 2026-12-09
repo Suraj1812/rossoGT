@@ -19,6 +19,8 @@ const choices = [...garage.querySelectorAll('a')];
 const driveButton = document.querySelector('.test-drive');
 const loadingPanel=document.querySelector('[data-simulator-loading]');
 const loadingStatus=loadingPanel.querySelector('output'),loadingBar=loadingPanel.querySelector('progress');
+const loadingRetry=loadingPanel.querySelector('[data-loading-retry]');
+loadingRetry.addEventListener('click',()=>location.reload());
 choices.forEach((choice,index)=>styleVehicleName(choice.querySelector('span'),index));
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -162,11 +164,19 @@ async function init() {
     const requestedPath=location.pathname;
     driveButton.disabled=true;
     driveButton.textContent='Preparing drive…';
+    let lastProgress=performance.now(),failed=false;
+    const loadingWatch=setInterval(()=>{
+      if(performance.now()-lastProgress<25000||!loadingRetry.hidden)return;
+      loadingStatus.textContent+=' · Taking longer than expected';
+      loadingRetry.hidden=false;
+    },1000);
     try {
       loadingPanel.hidden=false;loadingBar.value=0;loadingStatus.textContent='Downloading vehicle models';
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       let count=0;
       const progress=message=>{
+        lastProgress=performance.now();
+        loadingRetry.hidden=true;
         loadingBar.value=Math.min(++count,loadingBar.max-1);
         if(loadingStatus.textContent!==message)loadingStatus.textContent=message;
       };
@@ -201,11 +211,14 @@ async function init() {
       catch(error) {reportRenderError(error);}
       loadingBar.value=loadingBar.max;
     } catch(error) {
+      failed=true;
       drivingModels.delete(selected);
-      status.textContent='Drive could not start. Please try again.';
+      loadingStatus.textContent='The drive could not load.';
+      loadingRetry.hidden=false;
       console.error(error);
     } finally {
-      loadingPanel.hidden=true;
+      clearInterval(loadingWatch);
+      if(!failed)loadingPanel.hidden=true;
       driveButton.disabled=false;driveButton.innerHTML='Test drive <span aria-hidden="true">↗</span>';
     }
   };

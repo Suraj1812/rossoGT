@@ -414,6 +414,7 @@ export function createDrive(renderer,scene,onExit) {
           renderer.setScissor(0,0,160,90);
           renderer.setScissorTest(true);
           for(const zone of park.zones) {
+            progress('Preparing '+zone.name);
             for(const t of [.08,.49,.90]){
               await new Promise(resolve=>requestAnimationFrame(resolve));
               const point=zone.curve.getPointAt(t),heading=zone.curve.getTangentAt(t);

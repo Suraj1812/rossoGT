@@ -59,6 +59,7 @@
       <h2>Preparing the world</h2>
       <progress max="51" value="0" aria-label="World preparation progress"></progress>
       <output role="status">Downloading assets</output>
+      <button class="loading-retry" type="button" data-loading-retry hidden>Restart loading</button>
     </div>
   </aside>
   <section class="drive-hud" aria-label="Test drive controls" hidden>
@@ -127,7 +128,7 @@
       if (retry && event.key === 'Enter') location.reload();
     });
     const watchdog = setTimeout(() => offerRetry('The 3D model is taking longer than expected.'), 12000);
-    import('/scene-F3M5MSNQ.js').then(scene => scene.start()).then(() => {
+    import('/scene-QJCOZWPW.js').then(scene => scene.start()).then(() => {
       retry = false;
       statusMessage.textContent = '';
     }).catch(error => {
