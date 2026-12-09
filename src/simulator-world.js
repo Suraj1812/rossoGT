@@ -10,6 +10,7 @@ export function createSimulatorWorld({onAssetsReady,streetAssets,landmarkAssets}
  const districts=layout.zones.filter(zone=>zone.offset);
  const worlds=new Map();
  const localCamera={position:new T.Vector3()};
+ const viewProjection=new T.Matrix4(),frustum=new T.Frustum();
  const localPlayer={};
  let preset,night=false,raining=false,active,disposed=false;
  const landmarks=createWorldLandmarks(root,layout.zones,onAssetsReady);
@@ -29,7 +30,7 @@ export function createSimulatorWorld({onAssetsReady,streetAssets,landmarkAssets}
   const park=createPark(district.id,onAssetsReady,district.profile);
   park.root.position.copy(district.offset);park.root.name='district-'+district.id;
   park.setEnvironmentActive(false);
-  park.root.visible=false;root.add(park.root);
+  park.root.visible=false;
   park.weather(night,raining);
   if(preset)park.quality(preset);
   if(streetAssets) {
@@ -45,6 +46,7 @@ export function createSimulatorWorld({onAssetsReady,streetAssets,landmarkAssets}
  }
  const first=makeDistrict(districts[0]);
  active=first;
+ root.add(active.root);
  active.root.visible=true;active.setEnvironmentActive(true);
  async function prepare(progress) {
   for(const district of districts){
@@ -88,20 +90,27 @@ export function createSimulatorWorld({onAssetsReady,streetAssets,landmarkAssets}
   return fog;
  }
  function update(time,dt,state,camera) {
+  camera.updateMatrixWorld?.();
+  localCamera.frustum=camera.projectionMatrix&&!camera.userData?.useWorldMirrors?
+   frustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)):undefined;
   const zone=zoneAt(state.z),district=nearbyDistrict(zone,state.z),selected=makeDistrict(district);
   if(selected!==active){active.setEnvironmentActive(false);active=selected;active.setEnvironmentActive(true);}
   for(const district of districts) {
    const edgeDistance=Math.max(district.startZ-state.z,state.z-district.endZ,0);
    const park=worlds.get(district.id);
    if(!park)continue;
-   park.root.visible=park===active||edgeDistance<1660;
-   if(!park.root.visible)continue;
+   const inRange=park===active||edgeDistance<1660;
+   if(!inRange){
+    park.root.removeFromParent();park.root.visible=false;
+    continue;
+   }
+   if(park.root.parent!==root){root.add(park.root);park.root.visible=true;}
+   Object.assign(localPlayer,{x:state.x-district.offset.x,z:state.z-district.offset.z,
+    heading:state.heading,speed:state.speed});
    if(park===active||edgeDistance<580) {
     localCamera.position.copy(camera.position).sub(district.offset);
-    Object.assign(localPlayer,{x:state.x-district.offset.x,z:state.z-district.offset.z,
-     heading:state.heading,speed:state.speed});
     park.update(time,dt,localPlayer,localCamera);
-   }
+   } else park.updateScenery(localPlayer,localCamera.frustum);
   }
   landmarks.update(time,dt,state,zone);
  }

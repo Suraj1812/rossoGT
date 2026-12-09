@@ -70,6 +70,7 @@ export function addCityProperties({root,route,block,obstacle,loadTexture}) {
     block(panel,[.12,2.51,width*.48],[0,1.38,0],glass).castShadow=false;
     for(const z of [-1,1])block(panel,[.16,2.55,.061],[0,1.4,z*width*.233],iron);
     for(const y of [.14,2.67])block(panel,[.16,.072,width*.48],[0,y,0],iron);
+    panel.traverse(object=>{object.userData.unbatched=true;});
     panels.push(panel);
    }
    doors.push({x:g.position.x+x,z:g.position.z,panels,width,locked,progress:0});

@@ -1,4 +1,5 @@
 import * as T from './vendor/three.module.js';
+import {batchPark} from './scene-batching.js';
 import {createAsphalt} from './drive-surfaces.js';
 import {createRoadIndex} from './drive-routes.js';
 import {instanceStreetAsset} from './street-assets.js';
@@ -152,11 +153,13 @@ function riverTraffic(root,zone,river) {
 
 function linkTraffic(root,zone,createVehicle) {
  const destruction=createTrafficDestruction(root),vehicles=[];
+ const trafficRoot=new T.Group();
+ root.add(trafficRoot);
  const distance=zone.curve.getLength();
  for(let i=0;i<10;i++){
   const car=createVehicle(i%4===0?'truck':'car',[0xb8afa4,0x535c6d,0xc9c8bc,0x85403b][i%4],false);
   const direction=i%2===0?1:-1;
-  root.add(car.group);
+  trafficRoot.add(car.group);
   vehicles.push({...car,direction,lane:-direction*4.6,preferred:i%4===0?15:21,progress:0,velocity:0,respawn:0});
  }
  function place(car) {
@@ -172,7 +175,7 @@ function linkTraffic(root,zone,createVehicle) {
   }
  }
  function update(dt,player) {
-  if(!dt)return;
+  if(!dt){batches.update(player);return;}
   for(const car of vehicles){
    if(car.claimed)continue;
    if(!car.group.visible){
@@ -196,6 +199,7 @@ function linkTraffic(root,zone,createVehicle) {
    for(const wheel of car.wheels)wheel.rotateY(-car.velocity*dt/car.radius);
   }
   destruction.update(dt);
+  batches.update(player);
  }
  function hit(player,onContact) {
   let hits=0;
@@ -211,6 +215,7 @@ function linkTraffic(root,zone,createVehicle) {
   return hits;
  }
  reset();
+ const batches=batchPark(trafficRoot,vehicles.map(car=>car.group));
  return {update,reset,hit,trafficAt:()=>vehicles};
 }
 
@@ -398,7 +403,7 @@ export function createWorldLandmarks(root,zones,onLoad) {
  const clock={value:0},nightPoints=[],barriers=[];
  const lights=Array.from({length:3},()=>new T.PointLight(0xffd6a0,0,38,2));
  for(const light of lights)group.add(light);
- let base,night=false;
+ let base,baseZone,night=false;
  const entries=new Map(),createVehicle=createTrafficModels();
  for(const zone of zones) {
   if(zone.offset)continue;
@@ -447,7 +452,7 @@ export function createWorldLandmarks(root,zones,onLoad) {
    boats=riverTraffic(local,zone,river);
    makeBridge(local,zone,barriers,nightPoints);
   }
-  if(zone.base)base=makeBase(local,zone,asphalt.material,nightPoints);
+  if(zone.base){base=makeBase(local,zone,asphalt.material,nightPoints);baseZone=zone;}
   const next=zones[zones.indexOf(zone)+1];
   for(const [progress,direction,label] of [[.19,1,next.name],[.82,-1,before.name]]) {
    const p=zone.curve.getPointAt(progress),d=zone.curve.getTangentAt(progress);
@@ -467,10 +472,11 @@ export function createWorldLandmarks(root,zones,onLoad) {
  }
  function update(time,dt,player) {
   clock.value=time;
-  base.toggle(time,dt,player);
+  if(Math.abs(player.z-baseZone.basePoint.z)<290)base.toggle(time,dt,player);
   for(const [zone,{local,traffic,boats}] of entries){
-   local.visible=player.z>zone.startZ-1600&&player.z<zone.endZ+1600;
-   if(local.visible){traffic.update(dt,player);boats?.(time);}
+   const near=player.z>zone.startZ-1600&&player.z<zone.endZ+1600;
+   local.visible=near;
+   if(near){traffic.update(dt,player);boats?.(time);}
   }
   if(night) {
    for(let i=0;i<nightPoints.length;i++) {

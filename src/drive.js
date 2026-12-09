@@ -116,17 +116,11 @@ export function createDrive(renderer,scene,onExit) {
 
   function redrawPausedFrame(){pausedFrameDrawn=false;}
 
-  function updateWeather() {
-    if(!park || !running) return;
-    redrawPausedFrame();
-    scene.fog=park.weather(night,raining);
-    park.update(elapsed,0,walker??state,camera);
-    scene.background=null;
-    const weatherKey=night?'night':raining?'rain':'day';
+  function weatherEnvironment(weatherKey) {
     if(!environments.has(weatherKey)) {
       const capture=new T.Scene();
       const sky=createDriveSky(park.daylight);
-      setSkyWeather(sky,night,raining);
+      setSkyWeather(sky,weatherKey==='night',weatherKey==='rain');
       capture.add(sky);
       const generator=new T.PMREMGenerator(renderer);
       environments.set(weatherKey,generator.fromScene(capture,.018,.1,2000));
@@ -134,7 +128,16 @@ export function createDrive(renderer,scene,onExit) {
       sky.geometry.dispose();
       sky.material.dispose();
     }
-    scene.environment=environments.get(weatherKey).texture;
+    return environments.get(weatherKey).texture;
+  }
+
+  function updateWeather() {
+    if(!park || !running) return;
+    redrawPausedFrame();
+    scene.fog=park.weather(night,raining);
+    park.update(elapsed,0,walker??state,camera);
+    scene.background=null;
+    scene.environment=weatherEnvironment(night?'night':raining?'rain':'day');
     ui.querySelector('[data-day]').setAttribute('aria-pressed',String(night));
     setDriveIcon(ui.querySelector('[data-day]'),night?'moon':'sun',night?'Switch to daylight':'Switch to night');
     ui.querySelector('[data-rain]').setAttribute('aria-pressed',String(raining));
@@ -226,6 +229,7 @@ export function createDrive(renderer,scene,onExit) {
     installVehicle(vehicle,id,name);
     park.root.visible=true;
     running=true;paused=false;elapsed=0;previous=undefined;cabin=false;
+    camera.userData.useWorldMirrors=false;
     setDriveIcon(ui.querySelector('[data-camera]'),'cabin','Driver seat view');
     ui.hidden=false;
     pauseButton.hidden=true;
@@ -290,6 +294,7 @@ export function createDrive(renderer,scene,onExit) {
   function toggleView() {
     if(walker)return;
     cabin=!cabin;
+    camera.userData.useWorldMirrors=cabin&&typeof model.setMirrors==='function';
     setDriveIcon(ui.querySelector('[data-camera]'),cabin?'chase':'cabin',cabin?'Chase camera':'Driver seat view');
     model.setMirrors?.(cabin,{driving:true});
     driver?.update(steeringTurn(),cabin);
@@ -314,10 +319,12 @@ export function createDrive(renderer,scene,onExit) {
     settingsPanel.hidden=true;settingsButton.setAttribute('aria-expanded','false');
   }
   settingsButton.addEventListener('click',()=>{
+    redrawPausedFrame();
     const open=settingsPanel.hidden;
     closePanels();
     if(open){settingsPanel.hidden=false;settingsButton.setAttribute('aria-expanded','true');clearControls();}
   });
+  ui.querySelector('[data-quality]').addEventListener('click',redrawPausedFrame);
   function refreshStreetDetails() {
     if(running&&paused)park.update(elapsed,0,walker??state,camera);
     redrawPausedFrame();
@@ -329,7 +336,7 @@ export function createDrive(renderer,scene,onExit) {
     park.root.visible=false;scene.add(park.root);
     updateHostelAccess();
     minimap=createDriveMap(ui.querySelector('[data-drive-map]'),park.route,park.mapRoads,park.landmarks);
-    quality=createDriveQuality(renderer,park,ui.querySelector('[data-quality]'));
+    quality=createDriveQuality(renderer,park,ui.querySelector('[data-quality]'),{mode:'high'});
   }
   async function prepare(fleetMembers,starter,progress) {
     members=fleetMembers.some(member=>member.model===starter)?fleetMembers:[...fleetMembers,{id:'bugatti',name:'Bugatti Chiron',model:starter}];
@@ -352,15 +359,32 @@ export function createDrive(renderer,scene,onExit) {
         await park.prepareCrowds(peopleReady);
         const initial=park.spawn(),canvasTarget=renderer.getRenderTarget();
         const warmup=new T.WebGLRenderTarget(128,72);
+        const {environment,background,fog}=scene;
+        const {enabled:shadows,type:shadowType}=renderer.shadowMap;
+        const lights=scene.children.filter(object=>object.isLight).map(light=>[light,light.visible]);
         park.root.visible=true;
         const previewFleet=createWorldVehicles(park,members,starter);
         try {
+          progress('Preparing vehicle graphics');
+          await previewFleet.prepareDetail(progress);
+          progress('Preparing lighting and reflections');
+          for(const weather of ['day','night','rain']){
+            await new Promise(resolve=>requestAnimationFrame(resolve));
+            weatherEnvironment(weather);
+          }
+          scene.environment=weatherEnvironment('day');
+          scene.background=null;scene.fog=park.weather(false,false);
+          for(const [light] of lights)light.visible=false;
+          renderer.shadowMap.enabled=true;
+          renderer.shadowMap.type=T.PCFSoftShadowMap;
           renderer.setRenderTarget(warmup);
           for(const zone of park.zones) {
+            await new Promise(resolve=>requestAnimationFrame(resolve));
             const point=zone.offset?zone.curve.getPointAt(.06):zone.middle;
             const x=point.x,z=point.z;
             camera.aspect=128/72;camera.updateProjectionMatrix();
             camera.position.set(x,2.5,z-9);camera.lookAt(x,1.6,z+25);
+            previewFleet.update(0,{x,z},camera,renderer.domElement.height);
             park.update(0,0,{x,z,speed:0,heading:0},camera);
             await renderer.compileAsync(scene,camera);
             renderer.render(scene,camera);
@@ -370,6 +394,9 @@ export function createDrive(renderer,scene,onExit) {
           renderer.setRenderTarget(canvasTarget);
           warmup.dispose();
           park.root.visible=false;
+          scene.environment=environment;scene.background=background;scene.fog=fog;
+          renderer.shadowMap.enabled=shadows;renderer.shadowMap.type=shadowType;
+          for(const [light,visible] of lights)light.visible=visible;
         }
         preparedFleet=previewFleet;
       })().catch(error=>{
@@ -379,6 +406,10 @@ export function createDrive(renderer,scene,onExit) {
       });
     }
     await preparation;
+    if(!preparedFleet){
+      preparedFleet=createWorldVehicles(park,members,starter);
+      await preparedFleet.prepareDetail(progress);
+    }
   }
 
   function closestVehicle() {
@@ -705,17 +736,19 @@ export function createDrive(renderer,scene,onExit) {
 
   function frame(now,width,height) {
     if(!running) return false;
-    const delta=previous===undefined?0:Math.min((now-previous)/1000,.05);
+    const delta=previous===undefined?0:Math.min((now-previous)/1000,.10);
     previous=now;
     if(width!==renderWidth||height!==renderHeight){renderWidth=width;renderHeight=height;quality.resize(width,height);pausedFrameDrawn=false;}
-    if(paused&&pausedFrameDrawn)return true;
-    if(!paused)quality.sample(now);
+    const frozen=paused||!settingsPanel.hidden||propertyDialog.open;
+    if(frozen&&pausedFrameDrawn)return true;
+    if(!frozen)quality.sample(now);
+    if(cabin)model.beginMirrorFrame?.();
     camera.aspect=width/height;
     camera.fov=T.MathUtils.lerp(camera.fov,walker?61:cabin?61:49+Math.min(5,Math.abs(state.speed)*.045),1-Math.exp(-delta*3));
     camera.updateProjectionMatrix();
-    if(!paused&&settingsPanel.hidden&&!propertyDialog.open) {
+    if(!frozen) {
       elapsed+=delta;
-      fleet.update(delta,walker??state);
+      fleet.update(delta,walker??state,camera,renderer.domElement.height,model);
       animateEntry(delta);
       const controls=input();
       if(walker) {
@@ -794,7 +827,7 @@ export function createDrive(renderer,scene,onExit) {
       revBar.style.transform='scaleX('+revs+')';
     }
     renderer.render(scene,camera);
-    pausedFrameDrawn=paused;
+    pausedFrameDrawn=frozen;
     return true;
   }
   return {prepare,begin,end,frame,pause,unlockAudio:()=>audio.unlock().catch(error=>console.warn('Audio unavailable',error)),get running(){return running;}};

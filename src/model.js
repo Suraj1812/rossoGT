@@ -154,6 +154,6 @@ export async function createCar() {
     seats:{driverX,eyeHeight:1.085,eyeDepth:-.263},
     steering,updateInstruments:finishes.updateInstruments,
     setInstrumentLighting:finishes.setInstrumentLighting,
-    setMirrors:finishes.setMirrors
+    setMirrors:finishes.setMirrors,beginMirrorFrame:finishes.beginMirrorFrame
   };
 }

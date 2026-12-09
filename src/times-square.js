@@ -110,9 +110,9 @@ export function addTimesSquare({root,route,block,obstacle,broadway}) {
  for(const z of [-7.4,6.5])block(frontage,[3,.53,2.55],[.6,.37,z],limestone);
  for(const light of fill)light.visible=false;
  return {
-  update(time,player) {
+  update(time,player,frustum) {
    if(Math.abs(player.z-steps.position.z)>580){screens.stop();return;}
-   screens.update(time,player);
+   screens.update(time,frustum);
    if(!isNight)return;
    accents.sort((a,b)=>(player.x-a.x)**2+(player.z-a.z)**2-(player.x-b.x)**2-(player.z-b.z)**2);
    for(const [i,light] of fill.entries()){

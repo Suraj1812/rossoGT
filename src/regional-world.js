@@ -586,8 +586,8 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
   const tangent=route.getTangentAt(car.distance/length);
   car.group.rotation.y=Math.atan2(tangent.x,tangent.z)+(car.direction<0?Math.PI:0);
  }
- function update(time,dt,player) {
-  timesSquare?.update(time,player);
+ function update(time,dt,player,frustum) {
+  timesSquare?.update(time,player,frustum);
   businesses?.update(dt,player);
   for(const rotor of rotors)rotor.rotation.z+=dt*.23;
   for(const gate of gates) {

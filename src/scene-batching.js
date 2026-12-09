@@ -5,22 +5,25 @@ function mergeGeometry(objects) {
   const sizes=objects.map(object=>object.geometry.index?.count??object.geometry.attributes.position.count);
   const count=sizes.reduce((sum,value)=>sum+value,0);
   const geometry=new T.BufferGeometry();
-  for(const [name,size] of [['position',3],['normal',3],['uv',2]]) {
-    const values=new Float32Array(count*size);
-    let offset=0;
-    for(const object of objects) {
-      const source=object.geometry.clone().applyMatrix4(object.matrixWorld);
-      const attribute=source.getAttribute(name);
-      const index=source.index;
-      const length=index?.count??source.attributes.position.count;
+  const layout=[['position',3],['normal',3],['uv',2]];
+  const merged=layout.map(([,size])=>new Float32Array(count*size));
+  let offset=0;
+  for(const object of objects) {
+    const source=object.geometry.clone().applyMatrix4(object.matrixWorld);
+    const index=source.index;
+    const length=index?.count??source.attributes.position.count;
+    for(const [channel,[name,size]] of layout.entries()){
+      const attribute=source.getAttribute(name),values=merged[channel];
+      if(!attribute)continue;
       for(let i=0;i<length;i++) {
         const vertex=index?index.getX(i):i;
-        for(let component=0;component<size;component++) values[offset++]=attribute?attribute.getComponent(vertex,component):0;
+        for(let component=0;component<size;component++)values[(offset+i)*size+component]=attribute.getComponent(vertex,component);
       }
-      source.dispose();
     }
-    geometry.setAttribute(name,new T.BufferAttribute(values,size));
+    offset+=length;
+    source.dispose();
   }
+  for(const [channel,[name,size]] of layout.entries())geometry.setAttribute(name,new T.BufferAttribute(merged[channel],size));
   geometry.computeBoundingSphere();
   return geometry;
 }
@@ -35,7 +38,7 @@ export function batchPark(root,actors) {
   root.traverse(object=>{
     if(!object.isMesh||object.isInstancedMesh||Array.isArray(object.material))return;
     const mat=object.material;
-    if(mat.transparent||mat.isShaderMaterial)return;
+    if(mat.transparent||mat.isShaderMaterial||object.userData.unbatched)return;
     original++;
     if(dynamic.has(object)) {
       const key=object.userData.trafficPart
@@ -45,17 +48,33 @@ export function batchPark(root,actors) {
       moving.get(key).push(object);
     } else {
       const position=new T.Vector3().setFromMatrixPosition(object.matrixWorld);
-      const key=[mat.uuid,Math.floor(position.x/40),Math.floor(position.z/40),object.castShadow].join(':');
+      const key=[mat.uuid,Math.floor(position.x/120),Math.floor(position.z/120),object.castShadow].join(':');
       if(!stationary.has(key))stationary.set(key,[]);
       stationary.get(key).push(object);
     }
   });
+  const chunks=new Map(),bounds=new T.Sphere();
+  const tileWidth=180;
+  function indexScenery(object) {
+    object.geometry.computeBoundingSphere();
+    bounds.copy(object.geometry.boundingSphere).applyMatrix4(object.matrixWorld);
+    if(bounds.radius>160)return;
+    const x=Math.floor(bounds.center.x/tileWidth),z=Math.floor(bounds.center.z/tileWidth),key=x+':'+z;
+    if(!chunks.has(key)) {
+      const group=new T.Group(),chunk={group,x:(x+.5)*tileWidth,z:(z+.5)*tileWidth,radius:0};
+      group.matrixAutoUpdate=false;root.add(group);chunks.set(key,chunk);
+    }
+    const chunk=chunks.get(key);
+    chunk.radius=Math.max(chunk.radius,Math.hypot(bounds.center.x-chunk.x,bounds.center.y,bounds.center.z-chunk.z)+bounds.radius);
+    chunk.group.attach(object);
+    object.matrixAutoUpdate=false;
+  }
   let stationaryBatches=0;
   for(const objects of stationary.values()) {
-    if(objects.length<2){stationaryBatches++;continue;}
+    if(objects.length<2){indexScenery(objects[0]);stationaryBatches++;continue;}
     const combined=new T.Mesh(mergeGeometry(objects),objects[0].material);
     combined.castShadow=objects[0].castShadow;combined.receiveShadow=true;
-    root.add(combined);stationaryBatches++;
+    root.add(combined);indexScenery(combined);stationaryBatches++;
     for(const object of objects){object.removeFromParent();object.geometry.dispose();}
   }
   const instances=[];
@@ -73,9 +92,24 @@ export function batchPark(root,actors) {
   const nearby=new Set();
   const actorPosition=new T.Vector3();
   const inverseRoot=new T.Matrix4(),localMatrix=new T.Matrix4();
-  function update(observer) {
-    nearby.clear();
+  function updateScenery(observer,frustum) {
+    if(!observer)return;
     root.updateWorldMatrix(true,false);
+    for(const chunk of chunks.values()){
+      const distance=Math.hypot(observer.x-chunk.x,observer.z-chunk.z);
+      bounds.center.set(chunk.x,0,chunk.z).applyMatrix4(root.matrixWorld);
+      bounds.radius=chunk.radius;
+      // Keep nearby offscreen casters and restore the full camera radius when using mirrors.
+      const inView=distance<185+bounds.radius||(distance<1590+bounds.radius&&(!frustum||frustum.intersectsSphere(bounds)));
+      if(inView&&!chunk.group.parent)root.add(chunk.group);
+      else if(!inView&&chunk.group.parent)chunk.group.removeFromParent();
+    }
+  }
+  function restoreScenery(){for(const {group} of chunks.values())if(!group.parent)root.add(group);}
+  function update(observer,frustum) {
+    if(observer)updateScenery(observer,frustum);
+    else root.updateWorldMatrix(true,false);
+    nearby.clear();
     inverseRoot.copy(root.matrixWorld).invert();
     for(const actor of actors){
       if(!actor.visible)continue;
@@ -106,5 +140,5 @@ export function batchPark(root,actors) {
     }
   }
   update();
-  return {update,stats:{original,batches:stationaryBatches+instances.length}};
+  return {update,updateScenery,restoreScenery,stats:{original,batches:stationaryBatches+instances.length}};
 }

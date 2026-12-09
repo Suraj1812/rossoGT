@@ -162,8 +162,12 @@ async function init() {
     driveButton.textContent='Preparing drive…';
     try {
       loadingPanel.hidden=false;loadingBar.value=0;loadingStatus.textContent='Downloading vehicle models';
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       let count=0;
-      const progress=message=>{loadingBar.value=++count;loadingStatus.textContent=message;};
+      const progress=message=>{
+        loadingBar.value=Math.min(++count,loadingBar.max-1);
+        if(loadingStatus.textContent!==message)loadingStatus.textContent=message;
+      };
       const selectedCar=active;
       const fleet=await Promise.all(vehicles.map(async ({id,name},index)=>{
         const model=await loadVehicle(index);
@@ -355,7 +359,7 @@ async function init() {
   }
 
   function draw(now) {
-    if(contextLost) return;
+    if(contextLost||!loadingPanel.hidden) return;
     const idle = drive.running || vehicleIndex>=0 && !reduceMotion.matches && assembly === 0;
     if(!dirty && !idle) return;
     dirty = false;

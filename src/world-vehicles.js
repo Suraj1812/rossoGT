@@ -1,4 +1,5 @@
 import {Group,Vector3} from './vendor/three.module.js';
+import {prepareFleetDetail,updateVehicleDetail} from './vehicle-render-detail.js';
 
 export function trafficVehicle(car) {
  const rig=car.group.clone(true);
@@ -42,7 +43,7 @@ export function createWorldVehicles(park,members,starter) {
    part.group.position.copy(part.center);part.group.quaternion.identity();part.group.scale.setScalar(1);
   }
   root.add(rig);
-  const slot={...member,model,along,side,driving};
+  const slot={...member,source:member.model,model,along,side,driving};
   if(driving)moving.push(slot);else parked.push(slot);
   return slot;
  };
@@ -63,7 +64,7 @@ export function createWorldVehicles(park,members,starter) {
   }
  }
 
- function update(dt,player) {
+ function update(dt,player,camera,pixelHeight,active) {
   for(const slot of moving){
    const {rig}=slot.model;
    if(!slot.driving)continue;
@@ -77,6 +78,11 @@ export function createWorldVehicles(park,members,starter) {
    rig.position.set(x,0,z);rig.rotation.y=Math.atan2(d.x,d.z)+(direction<0?Math.PI:0);
    for(const part of slot.model.parts)if(part.name.startsWith('wheel_'))part.group.rotateX(slot.speed*dt/.37);
   }
+  if(camera)for(const {model} of [...parked,...moving]){
+   const position=model.rig.position;
+   const distance=model===active?0:Math.min(position.distanceTo(camera.position),Math.hypot(player.x-position.x,player.z-position.z));
+   updateVehicleDetail(model,distance,camera,pixelHeight);
+  }
  }
  update(0,start);
  function blocked(x,z,active) {
@@ -88,7 +94,7 @@ export function createWorldVehicles(park,members,starter) {
    return Math.abs(dx*cosine-dz*sine)<1.75&&Math.abs(dx*sine+dz*cosine)<2.45;
   });
  }
- return {root,parked,moving,update,blocked,nearby(player,active){
+ return {root,parked,moving,update,blocked,prepareDetail:progress=>prepareFleetDetail([...parked,...moving],progress),nearby(player,active){
   return [...parked,...moving].filter(slot=>slot.model!==active&&slot.model.rig.visible&&(!slot.driving||slot.speed<=2.8))
    .map(slot=>({slot,x:slot.model.rig.position.x,z:slot.model.rig.position.z}));
  }};

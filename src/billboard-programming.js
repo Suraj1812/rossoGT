@@ -39,7 +39,7 @@ function createFilm([file,title]) {
 
 export function createBillboardNetwork() {
  const channels=[],media=[];
- const worldPosition=new T.Vector3();
+ const bounds=new T.Sphere();
  let timeAtDraw=-1;
  function make(width,height) {
   const canvas=document.createElement('canvas');
@@ -122,12 +122,16 @@ export function createBillboardNetwork() {
   }
   ctx.globalAlpha=1;texture.needsUpdate=true;
  }
- function update(time,position) {
+ function update(time,frustum) {
   if(timeAtDraw>=0&&time>=timeAtDraw&&time-timeAtDraw<.09)return;
   timeAtDraw=time;
   for(const channel of channels){
-   channel.mesh.getWorldPosition(worldPosition);
-   if(channel.last===undefined||!position||Math.hypot(worldPosition.z-position.z,worldPosition.x-position.x)<440){
+   const mesh=channel.mesh;
+   mesh.updateWorldMatrix(true,false);
+   if(!mesh.geometry.boundingSphere)mesh.geometry.computeBoundingSphere();
+   bounds.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
+   // Nonvisible screens advance on the same playback clock without uploading a canvas.
+   if(channel.last===undefined||!frustum||frustum.intersectsSphere(bounds)){
     paint(channel,time);channel.last=time;
    }
   }

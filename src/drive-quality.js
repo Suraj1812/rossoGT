@@ -3,10 +3,10 @@ const presets={
   balanced:{ratio:1.15,shadow:1024,foliageShadows:false,rain:3200},
   performance:{ratio:.85,shadow:512,foliageShadows:false,rain:2000}
 };
-export function createDriveQuality(renderer,park,button) {
+export function createDriveQuality(renderer,park,button,{mode:initialMode='auto'}={}) {
   const compact=matchMedia('(pointer: coarse)').matches;
   const order=['high','balanced','performance'];
-  let mode='auto',tier=compact?1:0,width=1,height=1;
+  let mode=initialMode,tier=mode==='auto'?(compact?1:0):order.indexOf(mode),width=1,height=1;
   let samples=0,total=0,warmup=1500;
   let previous=0;
   function apply() {

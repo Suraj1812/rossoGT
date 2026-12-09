@@ -193,6 +193,7 @@ export function createFinishes(model) {
   };
   const reflective = [];
   let reflecting = false;
+  let driveReflectionDrawn=false;
 
   function finishFor(mesh,x,y,z) {
     if(mesh.name==='chrome') {
@@ -241,7 +242,10 @@ export function createFinishes(model) {
       reflector.onBeforeRender = function(renderer,scene,camera) {
         if(reflecting) return;
         const now=performance.now();
-        if(reflector.userData.drive&&now-(reflector.userData.lastReflection??-Infinity)<100)return;
+        if(reflector.userData.drive){
+          if(driveReflectionDrawn||now-(reflector.userData.lastReflection??-Infinity)<100)return;
+          driveReflectionDrawn=true;
+        }
         reflector.userData.lastReflection=now;
         reflecting = true;
         try { render.call(this,renderer,scene,camera); }
@@ -315,6 +319,7 @@ export function createFinishes(model) {
       for(const material of screenMaterials)material.color.setHex(night?0x7c8b9e:0xc7d1dc);
     },
     mirrorPlanes,
+    beginMirrorFrame(){driveReflectionDrawn=false;},
     setMirrors(enabled,{driving=false}={}) {
       for(const mirror of reflective) {
         mirror.visible=enabled;

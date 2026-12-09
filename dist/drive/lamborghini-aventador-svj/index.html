@@ -51,9 +51,15 @@
     </div>
   </main>
   <aside class="simulator-loading" data-simulator-loading hidden>
-    <div><h2>Preparing the world</h2>
-    <progress max="51" value="0" aria-label="World preparation progress"></progress>
-    <output role="status">Downloading assets</output></div>
+    <div class="loading-card">
+      <div class="loading-track" aria-hidden="true">
+        <div class="loading-road"></div>
+        <div class="loading-wheel"><div class="loading-tyre"><div class="loading-rim"></div></div></div>
+      </div>
+      <h2>Preparing the world</h2>
+      <progress max="51" value="0" aria-label="World preparation progress"></progress>
+      <output role="status">Downloading assets</output>
+    </div>
   </aside>
   <section class="drive-hud" aria-label="Test drive controls" hidden>
     <div class="drive-top">
@@ -120,7 +126,7 @@
       if (retry && event.key === 'Enter') location.reload();
     });
     const watchdog = setTimeout(() => offerRetry('The 3D model is taking longer than expected.'), 12000);
-    import('/scene-2RP4K34Y.js').then(scene => scene.start()).then(() => {
+    import('/scene-NPWFCQSR.js').then(scene => scene.start()).then(() => {
       retry = false;
       statusMessage.textContent = '';
     }).catch(error => {
