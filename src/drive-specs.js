@@ -17,3 +17,9 @@ export function readPowertrain(speed, throttle, spec) {
   const progress = Math.min(1, (kmh - previousShift) / (limit - previousShift));
   return {gear: String(gearIndex + 1), revs: .15 + (gearIndex > 0 ? .33 : 0) + progress * (gearIndex > 0 ? .52 : .85)};
 }
+
+export const trafficSpecs={
+ 'traffic-car':{wheelbase:2.7,topKmh:182,launchAcceleration:5.7,redline:6200,shiftSpeeds:[36,68,108,151]},
+ 'traffic-truck':{wheelbase:4.6,topKmh:118,launchAcceleration:2.8,redline:3700,shiftSpeeds:[19,35,55,80,102]},
+ 'traffic-bus':{wheelbase:5.2,topKmh:108,launchAcceleration:2.4,redline:3200,shiftSpeeds:[18,34,53,79]}
+};

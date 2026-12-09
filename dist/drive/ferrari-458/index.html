@@ -50,6 +50,11 @@
       <span class="sr-only" role="status"></span>
     </div>
   </main>
+  <aside class="simulator-loading" data-simulator-loading hidden>
+    <div><h2>Preparing the world</h2>
+    <progress max="51" value="0" aria-label="World preparation progress"></progress>
+    <output role="status">Downloading assets</output></div>
+  </aside>
   <section class="drive-hud" aria-label="Test drive controls" hidden>
     <div class="drive-top">
       <button type="button" data-exit-drive aria-label="Return to car">←</button>
@@ -87,7 +92,7 @@
         <i><span data-revs></span></i>
       </div>
       <p class="sr-only">Use WASD or arrows to drive, Space to brake, H for horn, C for camera and R to reset.</p>
-      <p class="walk-help">W/S walk · A/D turn · F return to car</p>
+      <p class="walk-help">W/S walk · A/D turn · F enter nearby vehicle</p>
       <div class="drive-actions">
         <button type="button" data-pause aria-label="Pause drive"></button>
         <button type="button" data-camera>Cabin</button>
@@ -115,7 +120,7 @@
       if (retry && event.key === 'Enter') location.reload();
     });
     const watchdog = setTimeout(() => offerRetry('The 3D model is taking longer than expected.'), 12000);
-    import('/scene-SYSIJNJV.js').then(scene => scene.start()).then(() => {
+    import('/scene-ZQOEU7ZP.js').then(scene => scene.start()).then(() => {
       retry = false;
       statusMessage.textContent = '';
     }).catch(error => {

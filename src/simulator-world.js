@@ -4,19 +4,18 @@ import {createPark} from './park.js';
 import {createWorldLandmarks} from './world-landmarks.js';
 import {isSharedStreetAsset} from './street-assets.js';
 
-export function createSimulatorWorld({onAssetsReady,streetAssets,landmarkAssets,schedule}={}) {
+export function createSimulatorWorld({onAssetsReady,streetAssets,landmarkAssets}={}) {
  const root=new T.Group(),layout=createWorldLayout();
  root.name='simulator-world';
  const districts=layout.zones.filter(zone=>zone.offset);
- const worlds=new Map(),buildSequence=new Set();
+ const worlds=new Map();
  const localCamera={position:new T.Vector3()};
  const localPlayer={};
  let preset,night=false,raining=false,active,disposed=false;
  const landmarks=createWorldLandmarks(root,layout.zones,onAssetsReady);
- if(landmarkAssets)landmarkAssets.then(props=>{
-  if(disposed)return;
-  landmarks.installProps(props);onAssetsReady?.();
- }).catch(error=>console.warn('Landmark models unavailable',error));
+ const propsReady=new Map();
+ const landmarkReady=landmarkAssets?.then(props=>{if(!disposed)landmarks.installProps(props);});
+ landmarkReady?.catch(()=>{});
  function zoneAt(z) {
   return layout.zones.find(zone=>z<=zone.endZ)??layout.zones.at(-1);
  }
@@ -35,22 +34,38 @@ export function createSimulatorWorld({onAssetsReady,streetAssets,landmarkAssets,
   if(preset)park.quality(preset);
   if(streetAssets) {
    park.setPedestrianLoader(streetAssets.person,onAssetsReady??(()=>{}));
-   streetAssets.props.then(props=>{
+   const scenery=streetAssets.props.then(props=>{
     if(disposed)return;
     park.installProps(props);onAssetsReady?.();
-   }).catch(error=>console.warn('Street models unavailable',error));
+   });
+   scenery.catch(()=>{});propsReady.set(district.id,scenery);
   }
   worlds.set(district.id,park);
   return park;
  }
- function prefetch(district) {
-  if(!schedule||buildSequence.has(district.id)||worlds.has(district.id))return;
-  buildSequence.add(district.id);
-  schedule(()=>{makeDistrict(district);});
- }
  const first=makeDistrict(districts[0]);
  active=first;
  active.root.visible=true;active.setEnvironmentActive(true);
+ async function prepare(progress) {
+  for(const district of districts){
+   await new Promise(resolve=>requestAnimationFrame(resolve));
+   makeDistrict(district);progress('Building the world');
+  }
+  await Promise.all([...worlds.values()].map(park=>park.texturesReady).concat([...propsReady.values()],landmarks.texturesReady,landmarkReady));
+  progress('World textures ready');
+ }
+ async function prepareCrowds(people) {
+  for(const park of worlds.values()){
+   await new Promise(resolve=>requestAnimationFrame(resolve));
+   park.prepareCrowd(people);
+  }
+ }
+ function trafficAt(state) {
+  const zone=zoneAt(state.z);
+  const origin=zone.offset??{x:0,z:0};
+  const cars=zone.offset?makeDistrict(zone).trafficAt():landmarks.trafficAt(zone);
+  return cars.filter(car=>car.group.visible&&!car.claimed).map(car=>({car,x:car.group.position.x+origin.x,z:car.group.position.z+origin.z}));
+ }
  function spawn() {
   const position=first.spawn(),offset=districts[0].offset;
   position.x+=offset.x;position.z+=offset.z;
@@ -77,7 +92,6 @@ export function createSimulatorWorld({onAssetsReady,streetAssets,landmarkAssets,
   if(selected!==active){active.setEnvironmentActive(false);active=selected;active.setEnvironmentActive(true);}
   for(const district of districts) {
    const edgeDistance=Math.max(district.startZ-state.z,state.z-district.endZ,0);
-   if(edgeDistance<4200)prefetch(district);
    const park=worlds.get(district.id);
    if(!park)continue;
    park.root.visible=park===active||edgeDistance<1660;
@@ -110,6 +124,7 @@ export function createSimulatorWorld({onAssetsReady,streetAssets,landmarkAssets,
   const place=makeDistrict(zone).interaction({x:state.x-zone.offset.x,z:state.z-zone.offset.z});
   return place&&{...place,position:place.position.clone().add(zone.offset)};
  }
+ function setPropertyAccess(allowed){first.setPropertyAccess?.(allowed);}
  function footSite(state) {
   const zone=zoneAt(state.z);
   if(!zone.offset)return undefined;
@@ -154,6 +169,6 @@ export function createSimulatorWorld({onAssetsReady,streetAssets,landmarkAssets,
   for(const texture of textures)texture.dispose();
   root.removeFromParent();
  }
- return {root,spawn,quality,weather,update,resetTraffic,onRoad,collision,cameraBlocked,interaction,hitTraffic,
-  stopMedia,locationAt,footSite,walkingBlocked,dispose,daylight:first.daylight,...layout};
+ return {root,prepare,prepareCrowds,trafficAt,spawn,quality,weather,update,resetTraffic,onRoad,collision,cameraBlocked,interaction,hitTraffic,
+  stopMedia,locationAt,footSite,setPropertyAccess,walkingBlocked,dispose,daylight:first.daylight,...layout};
 }

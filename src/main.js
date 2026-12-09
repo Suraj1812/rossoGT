@@ -17,6 +17,8 @@ const status = document.querySelector('[role="status"]');
 const garage = document.querySelector('.garage');
 const choices = [...garage.querySelectorAll('a')];
 const driveButton = document.querySelector('.test-drive');
+const loadingPanel=document.querySelector('[data-simulator-loading]');
+const loadingStatus=loadingPanel.querySelector('output'),loadingBar=loadingPanel.querySelector('progress');
 choices.forEach((choice,index)=>styleVehicleName(choice.querySelector('span'),index));
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -159,13 +161,24 @@ async function init() {
     driveButton.disabled=true;
     driveButton.textContent='Preparing drive…';
     try {
-      let vehicle=active;
+      loadingPanel.hidden=false;loadingBar.value=0;loadingStatus.textContent='Downloading vehicle models';
+      let count=0;
+      const progress=message=>{loadingBar.value=++count;loadingStatus.textContent=message;};
+      const selectedCar=active;
+      const fleet=await Promise.all(vehicles.map(async ({id,name},index)=>{
+        const model=await loadVehicle(index);
+        progress('Downloading vehicle models');
+        return {id,name,model};
+      }));
+      let vehicle=selectedCar;
       if(vehicles[selected].id==='bugatti'&&matchMedia('(pointer: coarse)').matches) {
         if(!drivingModels.has(selected))drivingModels.set(selected,createBugatti({driving:true}));
         vehicle=await drivingModels.get(selected);
-        if(selected!==vehicleIndex||!complete||location.pathname!==requestedPath)return;
         if(!vehicle.rig.parent)scene.add(vehicle.rig);
       }
+      await drive.prepare(fleet,vehicle,progress);
+      loadingBar.value=loadingBar.max;
+      if(selected!==vehicleIndex||!complete||location.pathname!==requestedPath)return;
       drive.begin(vehicle,vehicles[selected],{deferred:deeplink});
       const driveUrl=new URL(location.href);
       if(driveUrl.searchParams.has('theme')) {
@@ -183,6 +196,7 @@ async function init() {
       status.textContent='Drive could not start. Please try again.';
       console.error(error);
     } finally {
+      loadingPanel.hidden=true;
       driveButton.disabled=false;driveButton.innerHTML='Test drive <span aria-hidden="true">↗</span>';
     }
   };

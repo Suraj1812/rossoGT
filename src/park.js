@@ -40,7 +40,12 @@ function canvasTexture(size,paint) {
 }
 export function createPark(theme=defaultDriveTheme,onTexturesReady,connected) {
   if(!Object.hasOwn(driveRoutes,theme))theme=defaultDriveTheme;
-  const loader=new T.TextureLoader(new T.LoadingManager(onTexturesReady));
+  let finishTextures,rejectTextures;
+  const texturesReady=new Promise((resolve,reject)=>{finishTextures=resolve;rejectTextures=reject;});
+  texturesReady.catch(()=>{});
+  const loader=new T.TextureLoader(new T.LoadingManager(()=>{
+    finishTextures();onTexturesReady?.();
+  },undefined,url=>rejectTextures(Error('Could not load '+url))));
   const texturesLoaded=new Map();
   function loadTexture(file,repeat,color=true) {
     const key=[file,...repeat,color].join('/');
@@ -533,10 +538,17 @@ export function createPark(theme=defaultDriveTheme,onTexturesReady,connected) {
   function setPedestrianLoader(load,redraw) {
     loadPedestrian=load;redrawPedestrians=redraw;
   }
+  function prepareCrowd(people) {
+    for(const walker of walkers) {
+      if(walker.detail)continue;
+      walker.requested=true;
+      walker.detail=createPedestrianDetail(people[walker.variant],walker.group,walker.phase);
+    }
+  }
   function requestPedestrian(walker) {
     walker.requested=true;
     loadPedestrian(walker.variant).then(person=>{
-      if(disposed)return;
+      if(disposed||walker.detail)return;
       walker.detail=createPedestrianDetail(person,walker.group,walker.phase);
       redrawPedestrians();
     }).catch(error=>console.warn('Pedestrian model unavailable',error));
@@ -726,7 +738,7 @@ export function createPark(theme=defaultDriveTheme,onTexturesReady,connected) {
     return Math.abs(x)>180*scale || Math.abs(z)>145*scale;
   }
   function walkingBlocked(x,z) {
-    if(region?.occupied(x,z,.24)||terrainHeight?.(x,z)>.2)return true;
+    if(region?.occupied(x,z,.24)||region?.footDoorBlocked?.(x,z,true)||terrainHeight?.(x,z)>.2)return true;
     if(region?.footSite?.({x,z}))return false;
     return collision(x,z);
   }
@@ -767,5 +779,5 @@ export function createPark(theme=defaultDriveTheme,onTexturesReady,connected) {
     root.removeFromParent();
   }
   weather(false,false);
-  return {root,route,dispose,setPedestrianLoader,installProps,setEnvironmentActive,stopMedia:()=>region?.stopMedia(),daylight,roadDistance,onRoad:region?((x,z)=>region.network.onRoad(x,z)||!!region.interaction({x,z})):((x,z)=>roadDistance(x,z)<roadHalfWidth+.1),walkingBlocked,mapRoads:region?.mapRoads,shuttleStops:region?.shuttleStops,cameraBlocked:region?.occupied,footSite:region?.footSite,interaction:region?.interaction,hitTraffic:region?.hitTraffic,resetTraffic:region?.resetTraffic,update,weather,spawn,collision,quality,roadHalfWidth,theme,length:route.getLength(),stats:batches.stats};
+  return {root,route,dispose,texturesReady,prepareCrowd,setPedestrianLoader,installProps,setEnvironmentActive,stopMedia:()=>region?.stopMedia(),daylight,roadDistance,onRoad:region?((x,z)=>region.network.onRoad(x,z)||!!region.interaction({x,z})):((x,z)=>roadDistance(x,z)<roadHalfWidth+.1),walkingBlocked,mapRoads:region?.mapRoads,shuttleStops:region?.shuttleStops,cameraBlocked:region?.occupied,footSite:region?.footSite,setPropertyAccess:region?.setPropertyAccess,interaction:region?.interaction,hitTraffic:region?.hitTraffic,trafficAt:region?.trafficAt,resetTraffic:region?.resetTraffic,update,weather,spawn,collision,quality,roadHalfWidth,theme,length:route.getLength(),stats:batches.stats};
 }

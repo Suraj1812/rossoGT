@@ -3,10 +3,13 @@ import {createTyreTrail} from './tyre-trail.js';
 import {createSuspension,stepSuspension} from './drive-suspension.js';
 import * as T from './vendor/three.module.js';
 import {createSimulatorWorld} from './simulator-world.js';
-import {createPedestrianDetail,loadLandmarkAssets,loadStreetAssets} from './street-assets.js';
+import {createPedestrianDetail,loadDriverHead,loadLandmarkAssets,loadStreetAssets,pedestrianVariants} from './street-assets.js';
 import {createDriveAudio} from './drive-audio.js';
+import {prepareMedia,trackModelLoads} from './simulator-assets.js';
+import {loadDriverGrip} from './driver-hands.js';
+import {createWorldVehicles,trafficVehicle} from './world-vehicles.js';
 import {stepVehicle,resolveSceneryContact,resolveVehicleImpact} from './drive-physics.js';
-import {driveSpecs,readPowertrain} from './drive-specs.js';
+import {driveSpecs,readPowertrain,trafficSpecs} from './drive-specs.js';
 import {createDriver} from './driver.js';
 import {createDriveSession,interactSession,stepDriveSession} from './drive-session.js';
 import {createCabinLighting} from './cabin-lighting.js';
@@ -30,10 +33,10 @@ export function createDrive(renderer,scene,onExit) {
   const touchControls=new Set();
   const forward=new T.Vector3();
   const lookTarget=new T.Vector3();
-  let chaseHeading=0;
+  let chaseHeading=0,vehicleId;
   let spec=driveSpecs.ferrari;
   let park;
-  let streetAssets;
+  let streetAssets,fleet,members=[],heroAsset,peopleReady=[],preparation,preparedFleet,entry,exitActor;
   let model;
   let driver;
   let session=createDriveSession();
@@ -143,6 +146,7 @@ export function createDrive(renderer,scene,onExit) {
   }
 
   function reset() {
+    cancelEntry();
     leaveFootMode();
     redrawPausedFrame();
     tyreTrail.reset();park.root.add(contact,tyreTrail.mesh);
@@ -171,6 +175,40 @@ export function createDrive(renderer,scene,onExit) {
     clearControls();
   }
 
+  function installVehicle(vehicle,id,name) {
+    model=vehicle;
+    vehicleId=id;spec=driveSpecs[id]??trafficSpecs[id];
+    modelText.textContent=name;
+    model.rig.visible=true;
+    model.setMirrors?.(false);
+    for(const part of model.parts) {
+      part.group.position.copy(part.center);
+      part.group.rotation.set(0,0,0);
+      part.group.scale.setScalar(1);
+    }
+    model.rig.traverse(mesh=>{
+      if(!mesh.isMesh||Array.isArray(mesh.material))return;
+      mesh.castShadow=!mesh.material.transparent&&!mesh.isReflector;
+      mesh.receiveShadow=true;
+      const material=mesh.material;
+      if(material.emissive&&lampNames.has(material.name)&&!brakeMaterials.has(material)) {
+        brakeMaterials.set(material,{color:material.emissive.clone(),intensity:material.emissiveIntensity});
+      }
+    });
+    driver=model.driver??=createDriver(model.seats,model.steering,redrawPausedFrame);
+    if(driver)model.rig.add(driver.rig);
+    cabinLighting=model.cabinLighting??=(id.startsWith('traffic-')?null:createCabinLighting(id));
+    if(cabinLighting)model.rig.add(cabinLighting.root);
+    if(headlights.length===0) {
+      for(const x of [-.65,.65]) {
+        const light=new T.SpotLight(0xd5e9ff,46,50,.36,.5,1.1);
+        light.position.set(x,.64,1.8);
+        light.target.position.set(x,.25,25);
+        headlights.push(light);
+      }
+    }
+    for(const light of headlights) model.rig.add(light,light.target);
+  }
   function begin(vehicle,{id,name},{deferred=false}={}) {
     if(!deferred)audio.start().catch(error=>console.warn('Audio unavailable',error));
     loadWorld();
@@ -184,45 +222,19 @@ export function createDrive(renderer,scene,onExit) {
     for(const [light] of saved.lights) light.visible=false;
     renderer.shadowMap.enabled=true;
     renderer.shadowMap.type=T.PCFSoftShadowMap;
-    model=vehicle;
-    spec=driveSpecs[id];
-    modelText.textContent=name;
-    model.rig.visible=true;
-    model.setMirrors?.(false);
-    for(const part of model.parts) {
-      part.group.position.copy(part.center);
-      part.group.rotation.set(0,0,0);
-      part.group.scale.setScalar(1);
-    }
-    model.rig.traverse(mesh=>{
-      if(!mesh.isMesh) return;
-      mesh.castShadow=!mesh.material.transparent&&!mesh.isReflector;
-      mesh.receiveShadow=true;
-      const material=mesh.material;
-      if(material.emissive&&lampNames.has(material.name)&&!brakeMaterials.has(material)) {
-        brakeMaterials.set(material,{color:material.emissive.clone(),intensity:material.emissiveIntensity});
-      }
-    });
+    park.root.add(vehicle.rig);
+    installVehicle(vehicle,id,name);
     park.root.visible=true;
     running=true;paused=false;elapsed=0;previous=undefined;cabin=false;
     setDriveIcon(ui.querySelector('[data-camera]'),'cabin','Driver seat view');
     ui.hidden=false;
     pauseButton.hidden=true;
     document.body.setAttribute('data-driving','');
-    driver=model.driver??=createDriver(model.seats,model.steering,redrawPausedFrame);
-    if(driver)model.rig.add(driver.rig);
-    cabinLighting=model.cabinLighting??=createCabinLighting(id);
-    model.rig.add(cabinLighting.root);
+    fleet?.root.removeFromParent();
+    fleet=preparedFleet??createWorldVehicles(park,members,vehicle);
+    preparedFleet=null;
+    cancelEntry();
     reset();
-    if(headlights.length===0) {
-      for(const x of [-.65,.65]) {
-        const light=new T.SpotLight(0xd5e9ff,46,50,.36,.5,1.1);
-        light.position.set(x,.64,1.8);
-        light.target.position.set(x,.25,25);
-        headlights.push(light);
-      }
-    }
-    for(const light of headlights) model.rig.add(light,light.target);
     park.root.add(contact);
     quality.reset();renderWidth=0;renderHeight=0;
     updateWeather();
@@ -232,6 +244,7 @@ export function createDrive(renderer,scene,onExit) {
     if(!running) return;
     if(propertyDialog.open)propertyDialog.close();
     park.stopMedia();
+    cancelEntry();
     leaveFootMode();
     running=false;
     audio.stop();
@@ -256,6 +269,12 @@ export function createDrive(renderer,scene,onExit) {
     contact.removeFromParent();
     setBrakeLights(false,true);
     brakeMaterials.clear();
+    fleet?.root.removeFromParent();fleet=null;
+    for(const {model:garageModel} of members)if(garageModel.rig.parent===park.root){
+      garageModel.rig.position.set(0,0,0);garageModel.rig.rotation.set(0,0,0);
+      garageModel.rig.visible=false;scene.add(garageModel.rig);
+    }
+    for(const child of [...park.root.children])if(child.userData.claimedVehicle)child.removeFromParent();
     park.root.visible=false;
     scene.background=saved.background;
     scene.fog=saved.fog;
@@ -306,12 +325,134 @@ export function createDrive(renderer,scene,onExit) {
   function loadWorld() {
     if(park)return;
     streetAssets=loadStreetAssets();
-    const schedule=callback=>typeof requestIdleCallback==='function'?requestIdleCallback(callback,{timeout:1800}):setTimeout(callback,180);
-    park=createSimulatorWorld({onAssetsReady:refreshStreetDetails,streetAssets,landmarkAssets:loadLandmarkAssets(),schedule});
+    park=createSimulatorWorld({onAssetsReady:refreshStreetDetails,streetAssets,landmarkAssets:loadLandmarkAssets()});
     park.root.visible=false;scene.add(park.root);
+    updateHostelAccess();
     minimap=createDriveMap(ui.querySelector('[data-drive-map]'),park.route,park.mapRoads,park.landmarks);
     quality=createDriveQuality(renderer,park,ui.querySelector('[data-quality]'));
   }
+  async function prepare(fleetMembers,starter,progress) {
+    members=fleetMembers.some(member=>member.model===starter)?fleetMembers:[...fleetMembers,{id:'bugatti',name:'Bugatti Chiron',model:starter}];
+    if(!preparation) {
+      const finishTracking=trackModelLoads();
+      loadWorld();
+      preparation=(async()=>{
+        await Promise.all([
+          park.prepare(progress),
+          prepareMedia(()=>progress('Downloading sound and billboard videos')),
+          Promise.all(Array.from({length:pedestrianVariants},(_,i)=>streetAssets.person(i).then(asset=>{
+            peopleReady[i]=asset;progress('Downloading pedestrian models');
+          }))),
+          streetAssets.hero().then(asset=>{heroAsset=asset;progress('Downloading player model');}),
+          loadDriverHead().then(()=>progress('Downloading driver model')),
+          ...[-1,1].map(side=>loadDriverGrip(side,new T.MeshStandardMaterial()).then(()=>progress('Downloading cabin assets')))
+        ]);
+        finishTracking();
+        progress('Preparing graphics');
+        await park.prepareCrowds(peopleReady);
+        const initial=park.spawn(),canvasTarget=renderer.getRenderTarget();
+        const warmup=new T.WebGLRenderTarget(128,72);
+        park.root.visible=true;
+        const previewFleet=createWorldVehicles(park,members,starter);
+        try {
+          renderer.setRenderTarget(warmup);
+          for(const zone of park.zones) {
+            const point=zone.offset?zone.curve.getPointAt(.06):zone.middle;
+            const x=point.x,z=point.z;
+            camera.aspect=128/72;camera.updateProjectionMatrix();
+            camera.position.set(x,2.5,z-9);camera.lookAt(x,1.6,z+25);
+            park.update(0,0,{x,z,speed:0,heading:0},camera);
+            await renderer.compileAsync(scene,camera);
+            renderer.render(scene,camera);
+          }
+          park.update(0,0,initial,camera);
+        } finally {
+          renderer.setRenderTarget(canvasTarget);
+          warmup.dispose();
+          park.root.visible=false;
+        }
+        preparedFleet=previewFleet;
+      })().catch(error=>{
+        try {finishTracking();} catch {}
+        park.dispose();park=null;preparation=null;
+        throw error;
+      });
+    }
+    await preparation;
+  }
+
+  function closestVehicle() {
+    if(!walker)return;
+    const available=[...fleet.nearby(walker,model),...park.trafficAt(walker)
+      .filter(({car})=>Math.abs(car.velocity)<3.1)];
+    let candidate,best=4.45;
+    for(const item of available){
+      const distance=Math.hypot(item.x-walker.x,item.z-walker.z);
+      if(distance<best){candidate=item;best=distance;}
+    }
+    return candidate;
+  }
+  function removeExitActor() {
+    if(!exitActor)return;
+    exitActor.group.traverse(object=>{if(object.isSkinnedMesh)object.skeleton.dispose();});
+    exitActor.group.removeFromParent();exitActor=null;
+  }
+  function cancelEntry() {removeExitActor();entry=null;}
+  function enterVehicle({slot,car,x,z}) {
+    if(car?.claimed||entry)return;
+    if(car){car.claimed=true;car.group.visible=false;}
+    const heading=slot?.model.rig.rotation.y??car.group.rotation.y;
+    const old=[...fleet.parked,...fleet.moving].find(item=>item.model===model);
+    if(old)old.driving=false;
+    else fleet.parked.push({model,id:vehicleId,name:modelText.textContent});
+    const type=car?.type??(car?.halfLength>3.2?'truck':'car');
+    const vehicle=slot?.model??trafficVehicle(car);
+    if(car){park.root.add(vehicle.rig);vehicle.rig.userData.claimedVehicle=true;}
+    const occupied=car?car.occupied!==false:slot.driving;
+    if(slot)slot.driving=false;
+    const next={vehicle,id:slot?.id??'traffic-'+type,name:slot?.name??({car:'City car',truck:'Delivery truck',bus:'City bus'})[type],x,z,heading};
+    if(occupied&&peopleReady[11]){
+      removeExitActor();
+      const group=new T.Group();park.root.add(group);
+      const side=Math.cos(heading)*(walker.x-x)-Math.sin(heading)*(walker.z-z)>0?-1:1;
+      group.position.set(x+Math.cos(heading)*side*1.31,0,z-Math.sin(heading)*side*1.31);
+      group.rotation.y=heading+side*Math.PI/2;
+      const detail=createPedestrianDetail(peopleReady[11],group,.5);detail.figure.visible=true;
+      exitActor={group,detail,age:0,x:group.position.x,z:group.position.z,heading:group.rotation.y};
+      entry={next,remaining:.72};
+      vehicle.rig.position.set(x,.025,z);vehicle.rig.rotation.y=heading;vehicle.rig.visible=true;
+    } else finishEntry(next);
+  }
+  function finishEntry({vehicle,id,name,x,z,heading}) {
+    setBrakeLights(false,true);brakeMaterials.clear();
+    driver?.rig.removeFromParent();cabinLighting?.root.removeFromParent();
+    for(const light of headlights){light.removeFromParent();light.target.removeFromParent();}
+    leaveFootMode();
+    installVehicle(vehicle,id,name);
+    for(const light of headlights)light.visible=night||raining;
+    state={x,z,heading,speed:0,steering:0,wheelRotation:0,spec};
+    model.rig.position.set(x,.025,z);model.rig.rotation.set(0,heading,0);model.rig.updateMatrixWorld(true);
+    chaseHeading=heading;suspension=createSuspension();positionCamera(0);clearControls();
+    audio.start().catch(error=>console.warn('Audio unavailable',error));
+  }
+  function animateEntry(dt) {
+    if(exitActor){
+      const actor=exitActor;
+      actor.age+=dt;
+      const distance=Math.max(0,actor.age-.13)*2.15;
+      actor.group.position.set(actor.x+Math.sin(actor.heading)*distance,0,actor.z+Math.cos(actor.heading)*distance);
+      actor.group.rotation.z=Math.sin(Math.min(Math.PI,actor.age*5.8))*.23;
+      actor.detail.update(dt,1,2.15);
+      if(actor.age>3.1)removeExitActor();
+    }
+    if(entry){
+      entry.remaining-=dt;
+      if(entry.remaining<=0){
+        const {next}=entry;entry=null;finishEntry(next);
+      }
+    }
+  }
+
   function leaveFootMode() {
     walker?.figure.traverse(object=>{if(object.isSkinnedMesh)object.skeleton.dispose();});
     walker?.figure.removeFromParent();
@@ -326,11 +467,15 @@ export function createDrive(renderer,scene,onExit) {
     setDriveIcon(walkButton,'walk','Get out of the car · F');
   }
   function toggleWalk() {
-    if(!running||paused)return;
+    if(!running||paused||entry)return;
     if(walker) {
-      if(Math.hypot(walker.x-state.x,walker.z-state.z)>4.4)return;
-      leaveFootMode();positionCamera(0);
-      audio.start().catch(error=>console.warn('Audio unavailable',error));
+      if(Math.hypot(walker.x-state.x,walker.z-state.z)<=3.15){
+        leaveFootMode();positionCamera(0);
+        audio.start().catch(error=>console.warn('Audio unavailable',error));
+      } else {
+        const target=closestVehicle();
+        if(target)enterVehicle(target);
+      }
     } else {
       if(Math.abs(state.speed)>.65)return;
       const offset=new T.Vector3(Math.cos(state.heading),0,-Math.sin(state.heading));
@@ -338,8 +483,7 @@ export function createDrive(renderer,scene,onExit) {
         .find(point=>!park.collision(point.x,point.z));
       if(!candidate)return;
       if(cabin)toggleView();
-      walker={...candidate,heading:state.heading,speed:0,turn:state.heading};
-      const current=walker;
+      walker={...candidate,heading:state.heading,speed:0,pace:0,turn:state.heading};
       state.speed=state.slideX=state.slideZ=state.yawRate=state.impactYaw=0;
       if(driver)driver.rig.visible=false;
       audio.stop();setBrakeLights(false);interactionButton.hidden=true;
@@ -348,13 +492,12 @@ export function createDrive(renderer,scene,onExit) {
       ui.querySelector('[data-camera]').disabled=true;
       setDriveIcon(walkButton,'chase','Get back in the car · F');
       const figure=new T.Group();figure.position.set(walker.x,0,walker.z);park.root.add(figure);
-      current.figure=figure;
-      avatar=null;
-      streetAssets.hero().then(asset=>{
-        if(walker!==current)return;
-        avatar=createPedestrianDetail(asset,figure,.45);
+      walker.figure=figure;
+      if(heroAsset){
+        avatar=createPedestrianDetail(heroAsset,figure,.45);
         avatar.figure.visible=true;avatar.update(0,0,0);
-      }).catch(error=>console.warn('Walking avatar unavailable',error));
+      }
+
     }
     clearControls();
     minimap.update(performance.now(),walker??state,true);
@@ -362,14 +505,17 @@ export function createDrive(renderer,scene,onExit) {
   function stepOnFoot(now,delta,controls) {
     const movement=controls.forward-controls.reverse;
     walker.heading+=controls.steer*delta*1.92;
-    const speed=movement*(keys.has('ShiftLeft')||keys.has('ShiftRight')?2.18:1.52);
-    const distance=speed*delta;
+    const targetSpeed=movement*(keys.has('ShiftLeft')||keys.has('ShiftRight')?2.18:1.52);
+    walker.pace=T.MathUtils.lerp(walker.pace,targetSpeed,1-Math.exp(-delta*9.5));
+    const distance=walker.pace*delta;
     const nextX=walker.x+Math.sin(walker.heading)*distance,nextZ=walker.z+Math.cos(walker.heading)*distance;
     walker.speed=0;
     if(!park.walkingBlocked(nextX,nextZ)){
-      walker.x=nextX;walker.z=nextZ;walker.speed=speed;
+      walker.x=nextX;walker.z=nextZ;walker.speed=walker.pace;
+    } else {
+      walker.pace=0;
     }
-    const rotation=walker.heading+(movement<0?Math.PI:0);
+    const rotation=walker.heading+(walker.pace<-.08?Math.PI:0);
     const turn=rotation-walker.turn;
     walker.turn+=Math.atan2(Math.sin(turn),Math.cos(turn))*(1-Math.exp(-delta*13));
     const site=park.footSite(walker);
@@ -379,13 +525,21 @@ export function createDrive(renderer,scene,onExit) {
     avatar?.update(delta,Math.abs(walker.speed)/1.52,1.52);
     const sin=Math.sin(walker.heading),cos=Math.cos(walker.heading);
     const chase=avatar?3.35:.16;
-    camera.position.set(walker.x-sin*chase,avatar?2.19:1.64,walker.z-cos*chase);
-    if(park.cameraBlocked(camera.position.x,camera.position.z,.18,camera.position.y))
-      camera.position.set(walker.x,2.1,walker.z);
+    let clear=chase;
+    for(let distance=.25;distance<=chase;distance+=.24){
+      const height=floor+1.62+distance*.19;
+      if(!park.cameraBlocked(walker.x-sin*distance,walker.z-cos*distance,.17,height))continue;
+      clear=Math.max(.18,distance-.17);break;
+    }
+    if(avatar)avatar.figure.visible=clear>.49;
+    camera.position.set(walker.x-sin*clear,floor+1.62+clear*.19,walker.z-cos*clear);
     camera.lookAt(walker.x+sin*3.9,1.46,walker.z+cos*3.9);
-    walkButton.disabled=Math.hypot(walker.x-state.x,walker.z-state.z)>4.4;
+    const ownCar=Math.hypot(walker.x-state.x,walker.z-state.z)<=3.15;
+    const target=ownCar?null:closestVehicle();
+    walkButton.disabled=!!entry||(!ownCar&&!target);
     interactionButton.hidden=!site;
-    const siteLabel=site?site.name+' · E':'';
+    const occupied=target&&(target.slot?.driving||target.car&&target.car.occupied!==false);
+    const siteLabel=site?site.name+' · E':target?(occupied?'Take vehicle · F':'Enter vehicle · F'):'';
     if(walkSite.textContent!==siteLabel)walkSite.textContent=siteLabel;
     if(site&&interactionButton.title!==siteLabel)setDriveIcon(interactionButton,site.kind==='hostel'?'bed':'shop',siteLabel);
     park.update(elapsed,delta,walker,camera);
@@ -407,10 +561,16 @@ export function createDrive(renderer,scene,onExit) {
     if(!site||propertyDialog.open)return;
     currentProperty=site;clearControls();paintProperty();propertyDialog.showModal();
   }
+  function updateHostelAccess() {
+    park.setPropertyAccess(propertyWallet.stays>0||propertyWallet.owned.includes('crossing-hostel'));
+  }
   function propertyAction(action) {
     if(!walker||!currentProperty)return;
     const result=transactProperty(propertyWallet,currentProperty,action);
-    if(result.changed)savePropertyWallet(localStorage,propertyWallet);
+    if(result.changed){
+      savePropertyWallet(localStorage,propertyWallet);
+      updateHostelAccess();
+    }
     paintProperty(result.message);
   }
   buyProperty.addEventListener('click',()=>propertyAction('buy'));
@@ -555,6 +715,8 @@ export function createDrive(renderer,scene,onExit) {
     camera.updateProjectionMatrix();
     if(!paused&&settingsPanel.hidden&&!propertyDialog.open) {
       elapsed+=delta;
+      fleet.update(delta,walker??state);
+      animateEntry(delta);
       const controls=input();
       if(walker) {
         stepOnFoot(now,delta,controls);
@@ -577,7 +739,7 @@ export function createDrive(renderer,scene,onExit) {
       impactCooldown=Math.max(0,impactCooldown-delta);
       const blocked=(x,z)=>{
         const noseX=Math.sin(state.heading)*1.21,noseZ=Math.cos(state.heading)*1.21;
-        return park.collision(x,z)||park.collision(x+noseX,z+noseZ)||park.collision(x-noseX,z-noseZ);
+        return fleet.blocked(x,z,model)||park.collision(x,z)||park.collision(x+noseX,z+noseZ)||park.collision(x-noseX,z-noseZ);
       };
       // Check guardrails in substeps, including at 420 km/h on a slow frame.
       const steps=Math.max(1,Math.ceil((Math.abs(state.speed)+Math.hypot(state.slideX??0,state.slideZ??0))*delta/.55));
@@ -615,6 +777,7 @@ export function createDrive(renderer,scene,onExit) {
         const steer=front?Math.atan2(Math.tan(state.steering),1-x*Math.tan(state.steering)/spec.wheelbase):0;
         part.group.rotation.set(part.name.startsWith('brake_')?0:state.wheelRotation,steer,0,'YXZ');
       }
+      model.spin?.(state.wheelRotation);
       model.rig.updateMatrixWorld(true);
       positionCamera(delta);
       tyreTrail.update(delta,state,raining,paved,camera);
@@ -634,5 +797,5 @@ export function createDrive(renderer,scene,onExit) {
     pausedFrameDrawn=paused;
     return true;
   }
-  return {begin,end,frame,pause,unlockAudio:()=>audio.unlock().catch(error=>console.warn('Audio unavailable',error)),get running(){return running;}};
+  return {prepare,begin,end,frame,pause,unlockAudio:()=>audio.unlock().catch(error=>console.warn('Audio unavailable',error)),get running(){return running;}};
 }

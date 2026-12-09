@@ -1,4 +1,5 @@
 import * as T from './vendor/three.module.js';
+import {preparedAsset,billboardFiles} from './simulator-assets.js';
 
 const campaigns=[
  ['NORTH LINE','RAIL','Take the scenic route','Weekend service','The city, connected','One stop closer','Ride after dark'],
@@ -24,16 +25,14 @@ const campaigns=[
 ];
 const palettes=[['#111b47','#3855b9','#f7ad52'],['#0a3937','#216e60','#a1f8bc'],['#481820','#9d3038','#ffda95'],
  ['#28234f','#7649aa','#ffd9ff'],['#163141','#2f5e77','#82eafa'],['#2e202d','#af4d60','#fff0d5']];
-const films=[
- ['orbit-earth','EARTH FROM ABOVE'],['orbit-aurora','AURORA WATCH'],['orbit-solar','THE ACTIVE SUN'],
- ['orbit-galileo','PLANET IN MOTION'],['orbit-daybreak','EARTH AT DAYBREAK'],['orbit-plasma','SPACE WEATHER']
-];
-
+const films=billboardFiles.map((file,i)=>[file,[
+ 'EARTH FROM ABOVE','AURORA WATCH','THE ACTIVE SUN','PLANET IN MOTION','EARTH AT DAYBREAK','SPACE WEATHER'
+][i]]);
 export const creativeCount=campaigns.reduce((count,entry)=>count+entry.length-2,0);
 
 function createFilm([file,title]) {
  const video=document.createElement('video');
- video.src='/assets/drive/billboards/'+file+'.mp4';
+ video.src=preparedAsset('/assets/drive/billboards/'+file+'.mp4');
  video.muted=true;video.playsInline=true;video.loop=true;video.preload='none';
  return {video,title,requested:false};
 }

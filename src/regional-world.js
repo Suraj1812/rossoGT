@@ -515,7 +515,8 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
   const bus=!parked&&(region==='india'&&index%9===0||urban&&index%11===0);
   const truck=!parked&&!bus&&!urban&&index%7===0;
   const taxi=region==='newyork'&&index%3===0&&!bus;
-  const car=buildVehicle(bus?'bus':truck?'truck':'car',taxi?0xd8ac32:bus?0x9c6741:bodyColors[index%bodyColors.length],taxi);
+  const type=bus?'bus':truck?'truck':'car';
+  const car=Object.assign(buildVehicle(type,taxi?0xd8ac32:bus?0x9c6741:bodyColors[index%bodyColors.length],taxi),{type,occupied:!parked});
   root.add(car.group);
   actors.push(car.group);
   car.velocity=0;car.massRatio=bus?4.4:truck?3.6:1.10;
@@ -530,7 +531,7 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
   const distance=profile.start*length+110+index*42;
   traffic.push(Object.assign(car,{direction,lane,distance,respawn:0,speed:bus?14:truck?17:urban?10+index%4*2:23+index%6}));
  }
- for(let i=0;i<30;i++)vehicle(i);
+ for(let i=0;i<(urban?38:42);i++)vehicle(i);
  if(urban)for(const [i,j]of network.junctions.entries())if(i%3===0) {
   const lot=oriented(j.t,62);
   block(lot,[32,.025,34],[0,.018,0],roadSurface);
@@ -587,6 +588,7 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
  }
  function update(time,dt,player) {
   timesSquare?.update(time,player);
+  businesses?.update(dt,player);
   for(const rotor of rotors)rotor.rotation.z+=dt*.23;
   for(const gate of gates) {
    const open=Math.hypot(player.x-gate.position.x,player.z-gate.position.z)<70||traffic.some(car=>car.group.visible&&car.group.position.distanceTo(gate.position)<40);
@@ -600,6 +602,7 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
    if(d<closest){closest=d;playerDistance=i/(navSamples.length-1)*length;}
   }
   for(const car of traffic) {
+   if(car.claimed)continue;
    if(!car.group.visible) {
     car.respawn-=dt;
     if(car.respawn>0)continue;
@@ -678,7 +681,7 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
   });
  }
  function collision(x,z) {
-  if(occupied(x,z,1))return true;
+  if(occupied(x,z,1)||businesses?.blocked(x,z,false))return true;
   const b=network.bounds;
   return x<b.minX-120||x>b.maxX+120||(!profile.startConnected&&z<b.minZ-28)||(!profile.endConnected&&z>b.maxZ+28);
  }
@@ -712,16 +715,16 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
  function resetTraffic() {
   destruction.reset();
   for(const [i,car] of traffic.entries()) {
-   car.group.visible=true;
+   car.group.visible=true;car.claimed=false;
    car.distance=profile.start*length+110+i*42;
    car.velocity=car.respawn=0;
    placeCar(car);
   }
-  for(const car of parkedVehicles)car.group.visible=true;
+  for(const car of parkedVehicles){car.group.visible=true;car.claimed=false;}
  }
  resetTraffic();
- return {network,actors,update,collision,hitTraffic,resetTraffic,mapRoads:network.roads,
-  occupied,shuttleStops,footSite:businesses?.at,stopMedia(){timesSquare?.stop();},setNight(night){nightWindows.value=Number(night);timesSquare?.night(night);},get progress(){return playerDistance/length;},
+ return {network,actors,update,collision,hitTraffic,trafficAt:()=>[...traffic,...parkedVehicles],resetTraffic,mapRoads:network.roads,
+  occupied,shuttleStops,footSite:businesses?.at,footDoorBlocked:businesses?.blocked,setPropertyAccess:businesses?.setAccess,stopMedia(){timesSquare?.stop();},setNight(night){nightWindows.value=Number(night);timesSquare?.night(night);},get progress(){return playerDistance/length;},
   interaction:player=>places.find(place=>Math.hypot(place.position.x-player.x,place.position.z-player.z)<place.radius)
  };
 }

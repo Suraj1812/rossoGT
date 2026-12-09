@@ -169,6 +169,15 @@ test('one simulator world joins every district and keeps within-world landmark c
    assert.equal(world.footSite({x,z:point.z})?.id,property.id);
    assert(!world.walkingBlocked(x,point.z),property.name+' entrance is blocked');
   }
+  const hostel=properties[0],roomX=hostel.offset+2.8;
+  const roomZ=districts[0].startZ+hostel.distance;
+  const resident={x:roomX-1,z:roomZ,heading:Math.PI/2,speed:0};
+  const doorCamera=new T.PerspectiveCamera();
+  assert(world.walkingBlocked(roomX,roomZ),'Unbooked hostel rooms should stay locked');
+  world.setPropertyAccess(true);
+  for(let frame=0;frame<24;frame++)world.update(frame*.05,.05,resident,doorCamera);
+  assert(!world.walkingBlocked(roomX,roomZ),'Booked hostel rooms should open on approach');
+  assert(world.collision(roomX,roomZ),'Keep vehicles out of hostel rooms');
   const bridge=world.zones.find(zone=>zone.river);
   assert(world.root.getObjectByName('harbor-river-bridge'));
   assert(world.collision(bridge.middle.x+45,bridge.middle.z));

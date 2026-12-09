@@ -168,12 +168,13 @@ function linkTraffic(root,zone,createVehicle) {
   destruction.reset();
   for(const [i,car] of vehicles.entries()){
    car.progress=85+(distance-170)*(i+.5)/vehicles.length;
-   car.velocity=car.preferred;car.group.visible=true;car.respawn=0;place(car);
+   car.velocity=car.preferred;car.group.visible=true;car.claimed=false;car.respawn=0;place(car);
   }
  }
  function update(dt,player) {
   if(!dt)return;
   for(const car of vehicles){
+   if(car.claimed)continue;
    if(!car.group.visible){
     car.respawn-=dt;
     if(car.respawn>0)continue;
@@ -210,7 +211,7 @@ function linkTraffic(root,zone,createVehicle) {
   return hits;
  }
  reset();
- return {update,reset,hit};
+ return {update,reset,hit,trafficAt:()=>vehicles};
 }
 
 function makeBridge(root,zone,supports,nightPoints) {
@@ -380,7 +381,11 @@ function makeBase(root,zone,roadMaterial,nightPoints) {
 
 export function createWorldLandmarks(root,zones,onLoad) {
  const group=new T.Group();root.add(group);
- const loader=new T.TextureLoader(new T.LoadingManager(onLoad));
+ let finishTextures,failTextures;
+ const texturesReady=new Promise((resolve,reject)=>{finishTextures=resolve;failTextures=reject;});
+ texturesReady.catch(()=>{});
+ const loader=new T.TextureLoader(new T.LoadingManager(()=>{finishTextures();onLoad?.();},undefined,
+  url=>failTextures(Error('Could not load '+url))));
  function texture(file,color=true) {
   const map=loader.load('/assets/drive/'+file);
   map.wrapS=map.wrapT=T.RepeatWrapping;
@@ -495,6 +500,7 @@ export function createWorldLandmarks(root,zones,onLoad) {
  }
  function resetTraffic(){for(const {traffic} of entries.values())traffic.reset();}
  function hitTraffic(zone,state,onContact){return entries.get(zone).traffic.hit(state,onContact);}
- return {onRoad,collision,update,weather,installProps,hitTraffic,resetTraffic,cameraBlocked:(zone,x,z,padding,height)=>
+ return {onRoad,collision,update,weather,installProps,hitTraffic,resetTraffic,texturesReady,
+  trafficAt:zone=>entries.get(zone).traffic.trafficAt(),cameraBlocked:(zone,x,z,padding,height)=>
   Boolean(zone.base&&height<9&&base.collision(x,z,padding,false))};
 }

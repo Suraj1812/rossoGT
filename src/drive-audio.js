@@ -1,3 +1,4 @@
+import {preparedAsset} from './simulator-assets.js';
 export function createDriveAudio() {
   let context;
   let master;
@@ -24,7 +25,7 @@ export function createDriveAudio() {
     await unlock();
     if(engine) return;
     try {
-      if(!engineBuffer)engineBuffer=fetch(new URL('./assets/drive/engine.wav',import.meta.url)).then(async response=>{
+      if(!engineBuffer)engineBuffer=fetch(preparedAsset('/assets/drive/engine.wav')).then(async response=>{
         if(!response.ok)throw new Error('Engine recording unavailable');
         return context.decodeAudioData(await response.arrayBuffer());
       }).catch(error=>{engineBuffer=undefined;throw error;});

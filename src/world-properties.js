@@ -57,11 +57,23 @@ export function addCityProperties({root,route,block,obstacle,loadTexture}) {
  const glass=new T.MeshPhysicalMaterial({color:0x6c9399,roughness:.14,metalness:.18,transparent:true,opacity:.25,depthWrite:false});
  const lit=new T.MeshBasicMaterial({color:0xffe3b4});
  const pots=[0xd4a86e,0x4b605a,0xcc623f,0x798a53,0xdbd4bd,0x8b6756].map(finish);
- const locations=[];
+ const locations=[],doors=[];
+ let hostelAccess=false;
  for(const property of properties) {
   const p=route.getPointAt(property.distance/route.getLength());
   const g=new T.Group();g.position.set(p.x+property.offset,0,p.z);g.name=property.id;root.add(g);
   const sign=-Math.sign(property.offset),depth=property.kind==='hostel'?12.4:12.0,width=19,front=sign*width/2;
+  function slidingDoor(x,width,locked=false) {
+   const panels=[];
+   for(const side of [-1,1]){
+    const panel=new T.Group();panel.position.set(x,0,side*width*.245);g.add(panel);
+    block(panel,[.12,2.51,width*.48],[0,1.38,0],glass).castShadow=false;
+    for(const z of [-1,1])block(panel,[.16,2.55,.061],[0,1.4,z*width*.233],iron);
+    for(const y of [.14,2.67])block(panel,[.16,.072,width*.48],[0,y,0],iron);
+    panels.push(panel);
+   }
+   doors.push({x:g.position.x+x,z:g.position.z,panels,width,locked,progress:0});
+  }
   const insideX=-sign*.9;
    const light=new T.PointLight(0xffebcb,27,14,2);light.position.set(insideX,2.55,-3.2);g.add(light);
    const fill=new T.PointLight(0xffe6bf,24,12,2);fill.position.set(insideX+sign*2.2,2.5,3.1);g.add(fill);
@@ -87,6 +99,7 @@ export function addCityProperties({root,route,block,obstacle,loadTexture}) {
   signFace.rotation.y=sign*Math.PI/2;signFace.position.set(front+sign*.24,3.22,0);g.add(signFace);
   block(g,[1.80,.16,depth+.35],[front+sign*.69,2.68,0],property.kind==='hostel'?wood:iron).rotation.z=sign*.10;
   for(const z of [-4.0,4.0])block(g,[2.7,.031,3.8],[front+sign*1.16,.061,z],tile).castShadow=false;
+  slidingDoor(front+.028*sign,3.18);
   const entrance=new T.Vector3(g.position.x+front+sign*1.2,0,g.position.z);
   locations.push({...property,entrance,center:g.position.clone()});
   for(const x of [-5.8,0,5.8])for(const z of [-3.2,3.2])block(g,[1.42,.065,.21],[x,3.62,z],lit).castShadow=false;
@@ -98,6 +111,7 @@ export function addCityProperties({root,route,block,obstacle,loadTexture}) {
    block(g,[.09,1.64,.09],[sign*2.55,.93,5.15],iron);
    block(g,[.38,.21,.38],[sign*2.55,1.82,5.15],lit).castShadow=false;
    wall(-sign*2.8,3.98,.24,4.5);
+   slidingDoor(-sign*2.8,3.42,true);
    for(const z of [-3.35,3.35]){
     block(g,[2.15,.31,1.12],[-sign*6.2,.22,z],wood);
     block(g,[2.12,.18,1.17],[-sign*6.15,.41,z],sheets);
@@ -139,6 +153,21 @@ export function addCityProperties({root,route,block,obstacle,loadTexture}) {
   at({x,z}) {
    return locations.find(site=>Math.hypot(x-site.entrance.x,z-site.entrance.z)<2.8
     ||Math.abs(x-site.center.x)<9.1&&Math.abs(z-site.center.z)<(site.kind==='hostel'?5.8:5.6));
+  },
+  setAccess(allowed){hostelAccess=allowed;},
+  update(dt,player) {
+   for(const door of doors) {
+    const near=Math.abs(player.x-door.x)<2.7&&Math.abs(player.z-door.z)<door.width*.59;
+    const open=near&&(!door.locked||hostelAccess);
+    const step=dt>0?1-Math.exp(-dt*6):0;
+    door.progress=T.MathUtils.lerp(door.progress,open?1:0,step);
+    for(const [i,panel] of door.panels.entries())panel.position.z=(i===0?-1:1)*door.width*(.245+.44*door.progress);
+   }
+  },
+  blocked(x,z,pedestrian) {
+   return doors.some(door=>Math.abs(x-door.x)<(pedestrian?.24:.88)
+    &&Math.abs(z-door.z)<door.width*.48
+    &&(!pedestrian||door.locked&&!hostelAccess||Math.abs(z-door.z)>.42*door.width*door.progress-.14));
   }
  };
 }
