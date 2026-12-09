@@ -175,6 +175,7 @@ async function init() {
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       let count=0;
       const progress=message=>{
+        if(failed)return;
         lastProgress=performance.now();
         loadingRetry.hidden=true;
         loadingBar.value=Math.min(++count,loadingBar.max-1);
