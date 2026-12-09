@@ -7,14 +7,23 @@ export function preparedAsset(path) {return media.get(path)??path;}
 
 export async function prepareMedia(progress) {
  const files=billboardFiles.map(name=>'/assets/drive/billboards/'+name+'.mp4').concat(audioPath);
- await Promise.all(files.map(async path=>{
-  if(!media.has(path)){
-   const response=await fetch(path);
-   if(!response.ok)throw Error('Could not download '+path);
-   media.set(path,URL.createObjectURL(await response.blob()));
+ let next=0;
+ async function worker() {
+  while(next<files.length) {
+   const path=files[next++];
+   if(!media.has(path)){
+    const load=async()=>{
+     const response=await fetch(path);
+     if(!response.ok)throw Error('Could not download '+path);
+     return response.blob();
+    };
+    const blob=await load().catch(load);
+    media.set(path,URL.createObjectURL(blob));
+   }
+   progress();
   }
-  progress();
- }));
+ }
+ await Promise.all([worker(),worker()]);
 }
 
 export function trackModelLoads() {
