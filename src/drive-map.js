@@ -1,6 +1,6 @@
-export function createDriveMap(canvas,route,roads=[]) {
+export function createDriveMap(canvas,route,roads=[],landmarks=[]) {
  const ctx=canvas.getContext('2d');
- const points=route.getSpacedPoints(600);
+ const points=route.getSpacedPoints(Math.max(600,Math.ceil(route.getLength()/31)));
  const streets=roads.map(road=>road.points);
  canvas.width=320;canvas.height=230;
  let previous=-1;
@@ -18,6 +18,13 @@ export function createDriveMap(canvas,route,roads=[]) {
   };
   for(const street of streets)draw(street,4,'#657377');
   draw(points,11,'#8b999b');draw(points,3,'#dfc18b');
+  for(const landmark of landmarks) {
+   const px=x(landmark.point.x),py=y(landmark.point.z);
+   if(px<8||px>312||py<8||py>222)continue;
+   ctx.strokeStyle='#172127';ctx.lineWidth=1.5;ctx.fillStyle='#87cfbc';
+   ctx.beginPath();ctx.moveTo(px,py-4);ctx.lineTo(px+4,py);ctx.lineTo(px,py+4);ctx.lineTo(px-4,py);ctx.closePath();
+   ctx.fill();ctx.stroke();
+  }
   if(target) {
    const dx=x(target.x)-160,dy=y(target.z)-115;
    const factor=Math.max(1,Math.abs(dx)/148,Math.abs(dy)/100);

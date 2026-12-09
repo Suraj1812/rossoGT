@@ -1,10 +1,11 @@
 import * as T from './vendor/three.module.js';
 import {loadDriverGrip} from './driver-hands.js';
+import {loadDriverHead} from './street-assets.js';
 
 const up=new T.Vector3(0,1,0);
 
 // One driver fits the seat and wheel coordinates of each car.
-export function createDriver(seats,steering) {
+export function createDriver(seats,steering,onReady) {
   if(!steering)return undefined;
   const rig=new T.Group();
   const suit=new T.MeshStandardMaterial({color:0x202b37,roughness:.85});
@@ -60,6 +61,19 @@ export function createDriver(seats,steering) {
     return ear;
   });
 
+  let detailedHead;
+  loadDriverHead().then(asset=>{
+    const model=asset.clone(true);
+    const bounds=new T.Box3().setFromObject(model);
+    const center=bounds.getCenter(new T.Vector3());
+    const scale=.217/(bounds.max.y-bounds.min.y);
+    model.scale.setScalar(scale);
+    model.position.copy(head.position).addScaledVector(center,-scale);
+    model.traverse(object=>{if(object.isMesh){object.castShadow=true;object.receiveShadow=true;}});
+    detailedHead=model;rig.add(model);
+    update(previousTurn,previousCabin);onReady?.();
+  }).catch(error=>console.warn('Driver model unavailable',error));
+
   const arms=[-1,1].map(side=>({
     side,
     shoulder:new T.Vector3(x+side*.145,shouldersY,shouldersZ),
@@ -86,7 +100,9 @@ export function createDriver(seats,steering) {
     previousCabin=cabin;
     handTurn.setFromAxisAngle(axis,turn);
 
-    for(const object of [head,hairline,nose,neck,torso,...ears])object.visible=!cabin;
+    for(const object of [head,hairline,nose,neck,...ears])object.visible=!cabin&&!detailedHead;
+    torso.visible=!cabin;
+    if(detailedHead)detailedHead.visible=!cabin;
     for(const arm of arms) {
       arm.grip.copy(horizontal).multiplyScalar(arm.side*(steering.radius+.022))
         .addScaledVector(vertical,steering.radius*.22).applyAxisAngle(axis,turn).add(steering.pivot);

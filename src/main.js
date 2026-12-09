@@ -166,13 +166,17 @@ async function init() {
         if(selected!==vehicleIndex||!complete||location.pathname!==requestedPath)return;
         if(!vehicle.rig.parent)scene.add(vehicle.rig);
       }
-      const theme=new URL(location.href).searchParams.get('theme');
-      drive.begin(vehicle,vehicles[selected],theme??undefined);
+      drive.begin(vehicle,vehicles[selected],{deferred:deeplink});
+      const driveUrl=new URL(location.href);
+      if(driveUrl.searchParams.has('theme')) {
+        driveUrl.searchParams.delete('theme');
+        history.replaceState(history.state,'',driveUrl);
+      }
       if(deeplink)drive.pause();
       else {history.pushState(null,'',carPath(selected,'drive'));updatePageMetadata(resolveRoute(location.href));}
       if(vehicle!==active)active.rig.visible=false;
       viewer.setComplete(false);
-      canvas.setAttribute('aria-label','Driving '+vehicles[selected].name+'. Use WASD or arrow keys to drive, Space to brake, H for horn, C for cabin and Escape to exit.');
+      canvas.setAttribute('aria-label','Driving '+vehicles[selected].name+'. Use WASD or arrow keys to drive, Space to brake, H for horn, C for cabin, F to get out and Escape to exit.');
       canvas.focus({preventScroll:true});syncView();
     } catch(error) {
       drivingModels.delete(selected);

@@ -21,6 +21,14 @@ export function createRoadNetwork(route,profile) {
       }),halfWidth:3.6});
     } else roads.push({points:[at(t,urban?-310:-43),at(t,urban?310:43)],halfWidth:urban?6:5});
   }
+  let broadway,broadwayPoints;
+  if(profile.region==='newyork'&&profile.endConnected) {
+    const points=Array.from({length:17},(_,i)=>at((440+160*i/16)/length,-108+220*i/16));
+    broadwayPoints=points;
+    broadway=createRoadIndex(points);
+    junctions.push({t:518/length,point:at(518/length,0),distance:518});
+    junctions.sort((a,b)=>a.distance-b.distance);
+  }
   if(urban)for(const side of [-1,1])for(const offset of [92,220]) {
     const points=Array.from({length:181},(_,i)=>at(i/180,side*offset));
     roads.push({points,halfWidth:5.5});
@@ -34,9 +42,11 @@ export function createRoadNetwork(route,profile) {
   const include=p=>{bounds.minX=Math.min(bounds.minX,p.x);bounds.maxX=Math.max(bounds.maxX,p.x);bounds.minZ=Math.min(bounds.minZ,p.z);bounds.maxZ=Math.max(bounds.maxZ,p.z);};
   route.getSpacedPoints(180).forEach(include);
   roads.forEach(road=>road.points.forEach(include));
-  const endpoints=[route.getPointAt(0),route.getPointAt(1)];
+  const endpoints=[];
+  if(!profile.startConnected)endpoints.push(route.getPointAt(0));
+  if(!profile.endConnected)endpoints.push(route.getPointAt(1));
   const atTerminus=(x,z)=>endpoints.some(p=>Math.hypot(p.x-x,p.z-z)<27);
-  return {roads,junctions,at,bounds,atTerminus,
+  return {roads,junctions,at,bounds,atTerminus,broadway,broadwayPoints,
     onRoad(x,z){return atTerminus(x,z)||main(x,z)<10.5||indices.some(road=>road.distance(x,z)<road.halfWidth);},
     atJunction(x,z){return junctions.some(j=>Math.hypot(x-j.point.x,z-j.point.z)<48);},
     mainDistance:main

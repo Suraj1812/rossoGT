@@ -11,9 +11,10 @@ export function isSharedStreetAsset(resource) {
  return sharedGeometry.has(resource)||sharedMaterials.has(resource);
 }
 
-export function loadStreetAssets() {
- const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
- const load=name=>loader.loadAsync(directory+name+'.glb').then(asset=>{
+const sceneryLoader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+
+function loadScenery(name) {
+ return sceneryLoader.loadAsync(directory+name+'.glb').then(asset=>{
   asset.scene.traverse(object=>{
    if(!object.isMesh)return;
    sharedGeometry.add(object.geometry);
@@ -22,13 +23,27 @@ export function loadStreetAssets() {
   });
   return asset;
  });
+}
+
+let driverHead;
+export function loadDriverHead() {
+ return driverHead??=loadScenery('driver-head').then(asset=>asset.scene);
+}
+
+export async function loadLandmarkAssets() {
+ const [crate,barrier]=await Promise.all(['base-crate','bridge-barrier'].map(loadScenery));
+ return {crate,barrier};
+}
+
+export function loadStreetAssets() {
  const people=new Map(),pending=[];
+ let hero;
  let active=0;
  function pump() {
   while(active<4&&pending.length) {
    const {name,resolve,reject}=pending.shift();
    active++;
-   load(name).then(resolve,reject).finally(()=>{active--;pump();});
+   loadScenery(name).then(resolve,reject).finally(()=>{active--;pump();});
   }
  }
  function person(variant) {
@@ -42,7 +57,8 @@ export function loadStreetAssets() {
  }
  return {
   person,
-  props:Promise.all(['street-tree','street-bench','street-planter'].map(load))
+  hero:()=>hero??=loadScenery('person-hero'),
+  props:Promise.all(['street-tree','street-bench','street-planter'].map(loadScenery))
  };
 }
 

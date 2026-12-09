@@ -56,7 +56,7 @@ function terrainSurface(material,profile,rockMap) {
  material.customProgramCacheKey=()=>rockMap?'terrain-rock':'terrain-plain';
 }
 
-export function addRegionalTerrain(root,theme,samples,material,rockMap) {
+export function addRegionalTerrain(root,theme,samples,material,rockMap,{startConnected=false,endConnected=false}={}) {
  const profile=profiles[theme];
  material.color.setHex(profile.color);
  terrainSurface(material,profile,rockMap);
@@ -79,26 +79,29 @@ export function addRegionalTerrain(root,theme,samples,material,rockMap) {
   const ravines=.67*noise(w*2.44+12,v*2.32)+.25*noise(w*5.3,v*4.8)+.08*noise(w*12.3,v*11.2);
   const crest=24+140*spine**2+100*ravines;
   const range=1-.42*MathUtils.smoothstep(distance,980,2200);
-  return foothill*profile.relief*range*crest*(.54+.46*noise(x*.001,z*.0009));
+  const fadeIn=startConnected?MathUtils.smoothstep(z,start,start+475):1;
+  const fadeOut=endConnected?1-MathUtils.smoothstep(z,end-475,end):1;
+  return foothill*profile.relief*range*crest*(.54+.46*noise(x*.001,z*.0009))*fadeIn*fadeOut;
  }
  const flat=profile.relief===0;
- const rowCount=Math.ceil((end-start+3400)/(flat?72:21));
- const rowStep=(end-start+3400)/rowCount,halfWidth=2350,columns=flat?36:192;
+ const south=start-(startConnected?0:1700),north=end+(endConnected?0:1700);
+ const rowCount=Math.ceil((north-south)/(flat?72:21));
+ const rowStep=(north-south)/rowCount,halfWidth=2350,columns=flat?36:192;
  const step=halfWidth*2/columns;
  for(let first=0;first<rowCount;first+=60) {
   const rows=Math.min(60,rowCount-first);
   const geometry=new PlaneGeometry(halfWidth*2,rows*rowStep,columns,rows);
   geometry.rotateX(-Math.PI/2);
   const position=geometry.attributes.position,uv=geometry.attributes.uv,normal=geometry.attributes.normal;
-  const originZ=start-1700+(first+rows/2)*rowStep;
+  const originZ=south+(first+rows/2)*rowStep;
   const stride=columns+3,heights=new Float32Array((rows+3)*stride);
   if(!flat)for(let row=-1;row<=rows+1;row++) {
-   const z=start-1700+(first+row)*rowStep,center=centerAt(z);
+   const z=south+(first+row)*rowStep,center=centerAt(z);
    for(let col=-1;col<=columns+1;col++)
     heights[(row+1)*stride+col+1]=heightAt((col-columns/2)*step,z,center);
   }
   for(let row=0;row<=rows;row++) {
-   const z=start-1700+(first+row)*rowStep;
+   const z=south+(first+row)*rowStep;
    for(let col=0;col<=columns;col++) {
     const i=row*(columns+1)+col,x=(col-columns/2)*step,k=(row+1)*stride+col+1;
     position.setXYZ(i,x,heights[k],z-originZ);

@@ -4,6 +4,8 @@ import * as T from './vendor/three.module.js';
 import {createRoadNetwork} from './road-network.js';
 import {createVerge} from './drive-surfaces.js';
 import {atlasFacade,curtainWall,newYorkBuildings} from './regional-facades.js';
+import {addTimesSquare} from './times-square.js';
+import {addCityProperties} from './world-properties.js';
 import {createTrafficModels} from './traffic-models.js';
 import {createTrafficDestruction} from './traffic-destruction.js';
 
@@ -115,6 +117,7 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
   map:loadTexture('clay-roof-tiles-03-diff.jpg',[.55,.55]),
   normalMap:loadTexture('clay-roof-tiles-03-normal.jpg',[.55,.55],false)
  }:undefined);
+ if(network.broadwayPoints)streetStrip(root,network.broadwayPoints,10.4,sidewalk,.018);
  for(const road of network.roads) {
   streetStrip(root,road.points,road.halfWidth*2,roadSurface);
   // Small kerb margins, rather than barriers enclosing every street.
@@ -122,6 +125,7 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
  }
  // Turnaround forecourts make finite route endings visible and navigable.
  for(const t of [0,1]) {
+  if(t===0?profile.startConnected:profile.endConnected)continue;
   const pad=new T.Mesh(new T.CircleGeometry(27,48),roadSurface);pad.rotation.x=-Math.PI/2;pad.position.copy(network.at(t,0));pad.position.y=.04;pad.receiveShadow=true;root.add(pad);
   const end=oriented(t,t===0?18:-18);
   sign(end,'ROUTE END\nTURN AROUND',[0,2,0],3.5,'#535b55').rotation.y=t===0?0:Math.PI;
@@ -315,6 +319,8 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
  }
  // Streets have blocks and varied setbacks. Highways move between villages,
  // services and farmland, rather than copying a skyline around a circuit.
+ const timesSquare=network.broadway?addTimesSquare({root,route,block,obstacle:registerObstacle,broadway:network.broadway}):null;
+ const businesses=timesSquare?addCityProperties({root,route,block,loadTexture,obstacle:registerObstacle}):null;
  const stride=urban?(region==='newyork'?40:70):180;
  const plazaStone=surface(0xbab2a0),plazaPlant=surface(0x566846);
  function pocketPark(t,side) {
@@ -331,6 +337,18 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
   if(network.junctions.some(j=>Math.abs(j.distance-distance)<(urban?25:65)))continue;
   for(const side of [-1,1]) {
    if(urban) {
+    if(timesSquare&&distance>322&&distance<697) {
+     if(index%2===0) {
+      const background=cityStyles[(index+(side===1?2:0))%cityStyles.length];
+      building(t,side*(145+random()*19),background.width,background.depth,
+       background.base+background.floor*(background.floors[0]+2),index,background);
+     } else {
+      const midrise=cityStyles[(index+(side===1?2:0))%3];
+      building(t,side*(68+random()*5),Math.min(22,midrise.width),Math.min(23,midrise.depth),
+       midrise.base+midrise.floor*(midrise.floors[0]+1),index,midrise);
+     }
+     continue;
+    }
     if(region==='newyork'&&index%18===9&&side===-1) {pocketPark(t,side);continue;}
     const district=Math.floor(distance/(region==='newyork'?420:610));
     const n=(index+district+(side===1?2:0))%cityStyles.length;
@@ -357,6 +375,7 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
   }
  }
  if(region==='newyork')for(const [index,junction] of network.junctions.entries()) {
+  if(timesSquare&&junction.distance>334&&junction.distance<702)continue;
   for(const bank of [-1,1])for(const offset of [-178,-59,58,176]) {
    // Keep side-street parking and the fuel station clear of the new lots.
    if(Math.abs(offset)<60&&index%3===0)continue;
@@ -567,6 +586,7 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
   car.group.rotation.y=Math.atan2(tangent.x,tangent.z)+(car.direction<0?Math.PI:0);
  }
  function update(time,dt,player) {
+  timesSquare?.update(time,player);
   for(const rotor of rotors)rotor.rotation.z+=dt*.23;
   for(const gate of gates) {
    const open=Math.hypot(player.x-gate.position.x,player.z-gate.position.z)<70||traffic.some(car=>car.group.visible&&car.group.position.distanceTo(gate.position)<40);
@@ -660,7 +680,7 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
  function collision(x,z) {
   if(occupied(x,z,1))return true;
   const b=network.bounds;
-  return x<b.minX-120||x>b.maxX+120||z<b.minZ-28||z>b.maxZ+28;
+  return x<b.minX-120||x>b.maxX+120||(!profile.startConnected&&z<b.minZ-28)||(!profile.endConnected&&z>b.maxZ+28);
  }
  function hitTraffic(player,onContact) {
   let hits=0;
@@ -701,13 +721,13 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
  }
  resetTraffic();
  return {network,actors,update,collision,hitTraffic,resetTraffic,mapRoads:network.roads,
-  occupied,shuttleStops,setNight(night){nightWindows.value=Number(night);},get progress(){return playerDistance/length;},
+  occupied,shuttleStops,footSite:businesses?.at,stopMedia(){timesSquare?.stop();},setNight(night){nightWindows.value=Number(night);timesSquare?.night(night);},get progress(){return playerDistance/length;},
   interaction:player=>places.find(place=>Math.hypot(place.position.x-player.x,place.position.z-player.z)<place.radius)
  };
 }
 
 // Separating-axis test for the player and traffic footprints.
-function overlaps(car,player,dx,dz) {
+export function overlaps(car,player,dx,dz) {
  const a=car.group.rotation.y,b=player.heading;
  const sin=Math.sin(b-a),cos=Math.cos(b-a);
  const s=Math.abs(sin),c=Math.abs(cos);

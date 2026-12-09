@@ -2,10 +2,9 @@ import {createDriveSky,setSkyWeather} from './drive-sky.js';
 import {createTyreTrail} from './tyre-trail.js';
 import {createSuspension,stepSuspension} from './drive-suspension.js';
 import * as T from './vendor/three.module.js';
-import {createPark} from './park.js';
-import {loadStreetAssets} from './street-assets.js';
+import {createSimulatorWorld} from './simulator-world.js';
+import {createPedestrianDetail,loadLandmarkAssets,loadStreetAssets} from './street-assets.js';
 import {createDriveAudio} from './drive-audio.js';
-import {startActivity,advanceActivity} from './drive-activities.js';
 import {stepVehicle,resolveSceneryContact,resolveVehicleImpact} from './drive-physics.js';
 import {driveSpecs,readPowertrain} from './drive-specs.js';
 import {createDriver} from './driver.js';
@@ -14,7 +13,7 @@ import {createCabinLighting} from './cabin-lighting.js';
 import {createDriveQuality} from './drive-quality.js';
 import {createDriveMap} from './drive-map.js';
 import {initDriveIcons,setDriveIcon} from './drive-icons.js';
-import {defaultDriveTheme,driveRoutes,makeDriveRoute} from './drive-routes.js';
+import {loadPropertyWallet,savePropertyWallet,transactProperty} from './world-properties.js';
 
 export function createDrive(renderer,scene,onExit) {
   const ui=document.querySelector('.drive-hud');
@@ -24,6 +23,7 @@ export function createDrive(renderer,scene,onExit) {
   const revBar=ui.querySelector('[data-revs]');
   const modelText=ui.querySelector('[data-drive-model]');
   const pauseButton=ui.querySelector('[data-resume]');
+  const walkButton=ui.querySelector('[data-walk]');
   const audio=createDriveAudio();
   const camera=new T.PerspectiveCamera(49,1,.06,1550);
   const keys=new Set();
@@ -38,6 +38,16 @@ export function createDrive(renderer,scene,onExit) {
   let driver;
   let session=createDriveSession();
   const interactionButton=ui.querySelector('[data-interaction]');
+  const propertyDialog=ui.querySelector('[data-property-dialog]');
+  const propertyName=ui.querySelector('[data-property-name]');
+  const propertyFunds=ui.querySelector('[data-property-funds]');
+  const buyProperty=ui.querySelector('[data-property-buy]');
+  const buyService=ui.querySelector('[data-property-service]');
+  const propertyStatus=ui.querySelector('[data-property-status]');
+  const walkSite=ui.querySelector('[data-walk-site]');
+  const propertyWallet=loadPropertyWallet(localStorage);
+  const currency=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0});
+  let currentProperty;
   const fuelGauge=ui.querySelector('[data-fuel]');
   let cabinLighting;
   let readingLight=false;
@@ -54,7 +64,7 @@ export function createDrive(renderer,scene,onExit) {
   const environments=new Map();
   let quality;
   let minimap;
-  const themes=[defaultDriveTheme,...Object.keys(driveRoutes).filter(id=>id!==defaultDriveTheme&&!driveRoutes[id].legacy)];
+  let walker=null,avatar=null;
   let renderWidth=0,renderHeight=0,pausedFrameDrawn=false;
   let analogSteering=0;
   const previousPosition={x:0,z:0};
@@ -74,32 +84,6 @@ export function createDrive(renderer,scene,onExit) {
   const contact=new T.Mesh(new T.PlaneGeometry(3.4,6.1),new T.MeshBasicMaterial({map:new T.CanvasTexture(contactCanvas),transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));
   contact.rotation.x=-Math.PI/2;contact.position.y=.003;
 
-  const activitySelect=ui.querySelector('[data-activity]'),objective=ui.querySelector('[data-objective]');
-  const waypoint=new T.Group();
-  const beacon=new T.MeshBasicMaterial({color:0xffc45c,transparent:true,opacity:.72,depthWrite:false,side:T.DoubleSide});
-  const ring=new T.Mesh(new T.RingGeometry(.91,1,48),beacon);
-  ring.rotation.x=-Math.PI/2;waypoint.add(ring);
-  for(const side of [-1,1]){
-    const post=new T.Mesh(new T.CylinderGeometry(.10,.10,2.5,8),beacon);
-    post.position.set(side,1.25,0);waypoint.add(post);
-  }
-  let activity=null;
-  function showWaypoint() {
-    waypoint.visible=!!activity&&!activity.complete;
-    if(!waypoint.visible)return;
-    const point=activity.points[activity.index];
-    waypoint.position.set(point.x,.12,point.z);
-    ring.scale.setScalar(activity.radius);
-    waypoint.children[1].position.x=-activity.radius;
-    waypoint.children[2].position.x=activity.radius;
-  }
-  activitySelect.addEventListener('change',()=>{
-    clearControls();
-    activity=startActivity(activitySelect.value,park,state,driveRoutes[park.theme]?.leftHand);
-    objective.textContent='';
-    showWaypoint();
-    document.querySelector('#car').focus({preventScroll:true});
-  });
   function clearControls() {
     analogSteering=0;
     const thumb=ui.querySelector('[data-steering-pad] span');
@@ -133,7 +117,7 @@ export function createDrive(renderer,scene,onExit) {
     if(!park || !running) return;
     redrawPausedFrame();
     scene.fog=park.weather(night,raining);
-    park.update(elapsed,0,state,camera);
+    park.update(elapsed,0,walker??state,camera);
     scene.background=null;
     const weatherKey=night?'night':raining?'rain':'day';
     if(!environments.has(weatherKey)) {
@@ -159,8 +143,9 @@ export function createDrive(renderer,scene,onExit) {
   }
 
   function reset() {
+    leaveFootMode();
     redrawPausedFrame();
-    activity=null;activitySelect.value="";objective.textContent="";tyreTrail.reset();park.root.add(waypoint,contact,tyreTrail.mesh);showWaypoint();
+    tyreTrail.reset();park.root.add(contact,tyreTrail.mesh);
     park.resetTraffic?.();
     session=createDriveSession();
     interactionButton.hidden=true;fuelGauge.value=1;
@@ -177,7 +162,7 @@ export function createDrive(renderer,scene,onExit) {
     for(const part of model.parts)if(part.name.includes("wheel_"))part.group.position.copy(part.center);
     setBrakeLights(false);
     positionCamera(0);
-    park.update(elapsed,0,state,camera);
+    park.update(elapsed,0,walker??state,camera);
     minimap.update(performance.now(),state,true);
     updateCabin(0,{speed:0,gear:'N',revs:.12,brake:false},true);
     speedText.textContent='000';
@@ -186,9 +171,9 @@ export function createDrive(renderer,scene,onExit) {
     clearControls();
   }
 
-  function begin(vehicle,{id,name},theme=defaultDriveTheme) {
-    audio.start().catch(error=>console.warn('Audio unavailable',error));
-    loadWorld(Object.hasOwn(driveRoutes,theme)?theme:defaultDriveTheme);
+  function begin(vehicle,{id,name},{deferred=false}={}) {
+    if(!deferred)audio.start().catch(error=>console.warn('Audio unavailable',error));
+    loadWorld();
     saved={
       background:scene.background,fog:scene.fog,environment:scene.environment,
       intensity:scene.environmentIntensity,exposure:renderer.toneMappingExposure,
@@ -224,7 +209,7 @@ export function createDrive(renderer,scene,onExit) {
     ui.hidden=false;
     pauseButton.hidden=true;
     document.body.setAttribute('data-driving','');
-    driver=model.driver??=createDriver(model.seats,model.steering);
+    driver=model.driver??=createDriver(model.seats,model.steering,redrawPausedFrame);
     if(driver)model.rig.add(driver.rig);
     cabinLighting=model.cabinLighting??=createCabinLighting(id);
     model.rig.add(cabinLighting.root);
@@ -245,6 +230,9 @@ export function createDrive(renderer,scene,onExit) {
 
   function end() {
     if(!running) return;
+    if(propertyDialog.open)propertyDialog.close();
+    park.stopMedia();
+    leaveFootMode();
     running=false;
     audio.stop();
     clearControls();
@@ -281,6 +269,7 @@ export function createDrive(renderer,scene,onExit) {
     onExit();
   }
   function toggleView() {
+    if(walker)return;
     cabin=!cabin;
     setDriveIcon(ui.querySelector('[data-camera]'),cabin?'chase':'cabin',cabin?'Chase camera':'Driver seat view');
     model.setMirrors?.(cabin,{driving:true});
@@ -298,73 +287,139 @@ export function createDrive(renderer,scene,onExit) {
   function resume() {
     if(!running) return;
     paused=false;previous=undefined;pauseButton.hidden=true;clearControls();document.querySelector('#car').focus({preventScroll:true});
-    audio.start().catch(error=>console.warn('Audio unavailable',error));
+    if(!walker)audio.start().catch(error=>console.warn('Audio unavailable',error));
   }
-  const routeButton=ui.querySelector('[data-theme]'),settingsButton=ui.querySelector('[data-settings]');
-  const routePanel=ui.querySelector('#drive-routes'),settingsPanel=ui.querySelector('#drive-settings');
-  const routeOptions=ui.querySelector('[data-route-options]');
+  const settingsButton=ui.querySelector('[data-settings]');
+  const settingsPanel=ui.querySelector('#drive-settings');
   function closePanels() {
-    for(const [button,panel] of [[routeButton,routePanel],[settingsButton,settingsPanel]]) {
-      panel.hidden=true;button.setAttribute('aria-expanded','false');
-    }
+    settingsPanel.hidden=true;settingsButton.setAttribute('aria-expanded','false');
   }
-  function togglePanel(button,panel) {
-    const open=panel.hidden;closePanels();
-    if(open){panel.hidden=false;button.setAttribute('aria-expanded','true');clearControls();}
-  }
-  routeButton.addEventListener('click',()=>togglePanel(routeButton,routePanel));
-  settingsButton.addEventListener('click',()=>togglePanel(settingsButton,settingsPanel));
-  for(const name of themes) {
-    const profile=driveRoutes[name];
-    const option=document.createElement('button');option.type='button';option.dataset.routeOption=name;
-    const glyph=document.createElement('span');
-    const label=document.createElement('span');label.textContent=profile.name;
-    const length=document.createElement('small');length.textContent=(makeDriveRoute(name).curve.getLength()/1000).toFixed(1)+' km';
-    setDriveIcon(glyph,profile.icon,profile.name);glyph.setAttribute('aria-hidden','true');
-    option.append(glyph,label,length);routeOptions.append(option);
-    option.setAttribute('aria-pressed',String(name===defaultDriveTheme));
-    option.addEventListener('click',()=>{
-      setTheme(name);closePanels();routeButton.focus();
-      const url=new URL(location.href);url.searchParams.set('theme',name);history.replaceState(null,'',url);
-    });
-  }
+  settingsButton.addEventListener('click',()=>{
+    const open=settingsPanel.hidden;
+    closePanels();
+    if(open){settingsPanel.hidden=false;settingsButton.setAttribute('aria-expanded','true');clearControls();}
+  });
   function refreshStreetDetails() {
-    if(running)park.update(elapsed,0,state,camera);
+    if(running&&paused)park.update(elapsed,0,walker??state,camera);
     redrawPausedFrame();
   }
-  function loadWorld(name) {
-    if(park?.theme!==name) {
-      if(park) {
-        tyreTrail.mesh.removeFromParent();contact.removeFromParent();waypoint.removeFromParent();
-        park.dispose();
-      }
-      park=createPark(name,redrawPausedFrame);
-      park.root.visible=false;
-      scene.add(park.root);
-      const world=park;
-      if(name===defaultDriveTheme||name==='japan') {
-        streetAssets??=loadStreetAssets();
-        world.setPedestrianLoader(streetAssets.person,refreshStreetDetails);
-        streetAssets.props.then(props=>{
-          if(park!==world)return;
-          world.installProps(props);refreshStreetDetails();
-        }).catch(error=>console.warn('Street models unavailable',error));
-      }
-      minimap=createDriveMap(ui.querySelector('[data-drive-map]'),park.route,park.mapRoads);
+  function loadWorld() {
+    if(park)return;
+    streetAssets=loadStreetAssets();
+    const schedule=callback=>typeof requestIdleCallback==='function'?requestIdleCallback(callback,{timeout:1800}):setTimeout(callback,180);
+    park=createSimulatorWorld({onAssetsReady:refreshStreetDetails,streetAssets,landmarkAssets:loadLandmarkAssets(),schedule});
+    park.root.visible=false;scene.add(park.root);
+    minimap=createDriveMap(ui.querySelector('[data-drive-map]'),park.route,park.mapRoads,park.landmarks);
+    quality=createDriveQuality(renderer,park,ui.querySelector('[data-quality]'));
+  }
+  function leaveFootMode() {
+    walker?.figure.traverse(object=>{if(object.isSkinnedMesh)object.skeleton.dispose();});
+    walker?.figure.removeFromParent();
+    walker=null;
+    avatar=null;
+    walkButton.disabled=false;
+    walkSite.textContent='';
+    if(driver)driver.rig.visible=true;
+    ui.removeAttribute('data-walking');
+    walkButton.setAttribute('aria-pressed','false');
+    ui.querySelector('[data-camera]').disabled=false;
+    setDriveIcon(walkButton,'walk','Get out of the car · F');
+  }
+  function toggleWalk() {
+    if(!running||paused)return;
+    if(walker) {
+      if(Math.hypot(walker.x-state.x,walker.z-state.z)>4.4)return;
+      leaveFootMode();positionCamera(0);
+      audio.start().catch(error=>console.warn('Audio unavailable',error));
+    } else {
+      if(Math.abs(state.speed)>.65)return;
+      const offset=new T.Vector3(Math.cos(state.heading),0,-Math.sin(state.heading));
+      const candidate=[-1.9,1.9,-2.5,2.5].map(side=>({x:state.x+offset.x*side,z:state.z+offset.z*side}))
+        .find(point=>!park.collision(point.x,point.z));
+      if(!candidate)return;
+      if(cabin)toggleView();
+      walker={...candidate,heading:state.heading,speed:0,turn:state.heading};
+      const current=walker;
+      state.speed=state.slideX=state.slideZ=state.yawRate=state.impactYaw=0;
+      if(driver)driver.rig.visible=false;
+      audio.stop();setBrakeLights(false);interactionButton.hidden=true;
+      ui.setAttribute('data-walking','');
+      walkButton.setAttribute('aria-pressed','true');
+      ui.querySelector('[data-camera]').disabled=true;
+      setDriveIcon(walkButton,'chase','Get back in the car · F');
+      const figure=new T.Group();figure.position.set(walker.x,0,walker.z);park.root.add(figure);
+      current.figure=figure;
+      avatar=null;
+      streetAssets.hero().then(asset=>{
+        if(walker!==current)return;
+        avatar=createPedestrianDetail(asset,figure,.45);
+        avatar.figure.visible=true;avatar.update(0,0,0);
+      }).catch(error=>console.warn('Walking avatar unavailable',error));
     }
-    if(!quality)quality=createDriveQuality(renderer,park,ui.querySelector('[data-quality]'));
-    routeButton.title=driveRoutes[name].name+' · choose route';
-    ui.querySelector('[data-drive-location]').textContent=driveRoutes[name].name;
-    for(const button of routeOptions.children)button.setAttribute('aria-pressed',String(button.dataset.routeOption===name));
+    clearControls();
+    minimap.update(performance.now(),walker??state,true);
   }
-  function setTheme(name) {
-    if(!running||!Object.hasOwn(driveRoutes,name)||name===park.theme)return;
-    loadWorld(name);
-    park.root.visible=true;
-    quality.setPark(park);
-    elapsed=0;previous=undefined;reset();updateWeather();
+  function stepOnFoot(now,delta,controls) {
+    const movement=controls.forward-controls.reverse;
+    walker.heading+=controls.steer*delta*1.92;
+    const speed=movement*(keys.has('ShiftLeft')||keys.has('ShiftRight')?2.18:1.52);
+    const distance=speed*delta;
+    const nextX=walker.x+Math.sin(walker.heading)*distance,nextZ=walker.z+Math.cos(walker.heading)*distance;
+    walker.speed=0;
+    if(!park.walkingBlocked(nextX,nextZ)){
+      walker.x=nextX;walker.z=nextZ;walker.speed=speed;
+    }
+    const rotation=walker.heading+(movement<0?Math.PI:0);
+    const turn=rotation-walker.turn;
+    walker.turn+=Math.atan2(Math.sin(turn),Math.cos(turn))*(1-Math.exp(-delta*13));
+    const site=park.footSite(walker);
+    const floor=site&&Math.abs(walker.x-site.center.x)<9.2?.13:0;
+    walker.figure.position.set(walker.x,floor,walker.z);
+    walker.figure.rotation.y=walker.turn;
+    avatar?.update(delta,Math.abs(walker.speed)/1.52,1.52);
+    const sin=Math.sin(walker.heading),cos=Math.cos(walker.heading);
+    const chase=avatar?3.35:.16;
+    camera.position.set(walker.x-sin*chase,avatar?2.19:1.64,walker.z-cos*chase);
+    if(park.cameraBlocked(camera.position.x,camera.position.z,.18,camera.position.y))
+      camera.position.set(walker.x,2.1,walker.z);
+    camera.lookAt(walker.x+sin*3.9,1.46,walker.z+cos*3.9);
+    walkButton.disabled=Math.hypot(walker.x-state.x,walker.z-state.z)>4.4;
+    interactionButton.hidden=!site;
+    const siteLabel=site?site.name+' · E':'';
+    if(walkSite.textContent!==siteLabel)walkSite.textContent=siteLabel;
+    if(site&&interactionButton.title!==siteLabel)setDriveIcon(interactionButton,site.kind==='hostel'?'bed':'shop',siteLabel);
+    park.update(elapsed,delta,walker,camera);
+    minimap.update(now,walker);
   }
-  function interact(){interactSession(session,park.interaction?.(state),state.speed);}
+  function paintProperty(message='') {
+    const owned=propertyWallet.owned.includes(currentProperty.id);
+    propertyName.textContent=currentProperty.name;
+    propertyFunds.textContent='In-game balance '+currency.format(propertyWallet.cash);
+    buyProperty.textContent=owned?'Owned':'Buy property · '+currency.format(currentProperty.price);
+    buyProperty.disabled=owned||propertyWallet.cash<currentProperty.price;
+    buyService.textContent=owned?currentProperty.ownedService:currentProperty.service;
+    buyService.disabled=!owned&&propertyWallet.cash<currentProperty.servicePrice;
+    propertyStatus.textContent=message;
+  }
+  function interact() {
+    if(!walker){interactSession(session,park.interaction?.(state),state.speed);return;}
+    const site=park.footSite(walker);
+    if(!site||propertyDialog.open)return;
+    currentProperty=site;clearControls();paintProperty();propertyDialog.showModal();
+  }
+  function propertyAction(action) {
+    if(!walker||!currentProperty)return;
+    const result=transactProperty(propertyWallet,currentProperty,action);
+    if(result.changed)savePropertyWallet(localStorage,propertyWallet);
+    paintProperty(result.message);
+  }
+  buyProperty.addEventListener('click',()=>propertyAction('buy'));
+  buyService.addEventListener('click',()=>propertyAction('service'));
+  ui.querySelector('[data-property-close]').addEventListener('click',()=>propertyDialog.close());
+  propertyDialog.addEventListener('close',()=>{
+    currentProperty=undefined;clearControls();document.querySelector('#car').focus({preventScroll:true});
+  });
+  walkButton.addEventListener('click',toggleWalk);
   interactionButton.addEventListener('click',interact);
   ui.querySelector('[data-exit-drive]').addEventListener('click',end);
   ui.querySelector('[data-camera]').addEventListener('click',toggleView);
@@ -405,20 +460,20 @@ export function createDrive(renderer,scene,onExit) {
     for(const name of ['pointerup','pointercancel','lostpointercapture']) button.addEventListener(name,release);
   }
   window.addEventListener('keydown',event=>{
-    if(!running||event.target===activitySelect) return;
-    if(!routePanel.hidden||!settingsPanel.hidden){if(event.code==='Escape'){event.preventDefault();closePanels();}return;}
+    if(!running||propertyDialog.open) return;
+    if(!settingsPanel.hidden){if(event.code==='Escape'){event.preventDefault();closePanels();}return;}
     if(paused&&event.code!=='Escape')return;
     if(event.code==='Space'&&event.target instanceof HTMLButtonElement)return;
-    const action={Escape:end,KeyC:toggleView,KeyR:reset,KeyE:interact};
+    const action={Escape:end,KeyC:toggleView,KeyR:reset,KeyE:interact,KeyF:toggleWalk};
     if(action[event.code]) {
       event.preventDefault();
       if(!event.repeat) action[event.code]();
       return;
     }
-    if(!['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','KeyH'].includes(event.code)) return;
+    if(!['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','KeyH','ShiftLeft','ShiftRight'].includes(event.code)) return;
     event.preventDefault();
     keys.add(event.code);
-    if(event.code==='KeyH') audio.setHorn(true);
+    if(event.code==='KeyH'&&!walker) audio.setHorn(true);
   });
   window.addEventListener('keyup',event=>{
     keys.delete(event.code);
@@ -496,11 +551,16 @@ export function createDrive(renderer,scene,onExit) {
     if(paused&&pausedFrameDrawn)return true;
     if(!paused)quality.sample(now);
     camera.aspect=width/height;
-    camera.fov=T.MathUtils.lerp(camera.fov,cabin?61:49+Math.min(5,Math.abs(state.speed)*.045),1-Math.exp(-delta*3));
+    camera.fov=T.MathUtils.lerp(camera.fov,walker?61:cabin?61:49+Math.min(5,Math.abs(state.speed)*.045),1-Math.exp(-delta*3));
     camera.updateProjectionMatrix();
-    if(!paused&&routePanel.hidden&&settingsPanel.hidden) {
+    if(!paused&&settingsPanel.hidden&&!propertyDialog.open) {
       elapsed+=delta;
       const controls=input();
+      if(walker) {
+        stepOnFoot(now,delta,controls);
+        renderer.render(scene,camera);
+        return true;
+      }
       const place=park.interaction?.(state);
       stepDriveSession(session,state.speed,controls.forward,delta,place);
       if(session.fuel<=0||session.parked||session.refueling){controls.forward=0;controls.reverse=0;controls.brake=session.parked||session.refueling;}
@@ -559,13 +619,8 @@ export function createDrive(renderer,scene,onExit) {
       positionCamera(delta);
       tyreTrail.update(delta,state,raining,paved,camera);
       park.update(elapsed,delta,state,camera);
-      if(activity&&!activity.complete){
-        advanceActivity(activity,state,delta,acceleration,impact>1);
-        if(objective.textContent!==activity.message)objective.textContent=activity.message;
-        showWaypoint();
-        if(activity.complete)activitySelect.value='';
-      }
-      minimap.update(now,state,false,waypoint.visible?waypoint.position:null);
+      walkButton.disabled=Math.abs(state.speed)>.65;
+      minimap.update(now,state);
       const {gear,revs}=readPowertrain(state.speed,controls.forward,spec);
       const speed=Math.round(Math.abs(state.speed)*3.6);
       updateCabin(steeringTurn(),{speed,gear,revs,brake:controls.brake});
@@ -579,5 +634,5 @@ export function createDrive(renderer,scene,onExit) {
     pausedFrameDrawn=paused;
     return true;
   }
-  return {begin,end,frame,pause,setTheme,unlockAudio:()=>audio.unlock().catch(error=>console.warn('Audio unavailable',error)),get running(){return running;}};
+  return {begin,end,frame,pause,unlockAudio:()=>audio.unlock().catch(error=>console.warn('Audio unavailable',error)),get running(){return running;}};
 }

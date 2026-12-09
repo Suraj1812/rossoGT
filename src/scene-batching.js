@@ -72,12 +72,15 @@ export function batchPark(root,actors) {
   const tint=new T.Color();
   const nearby=new Set();
   const actorPosition=new T.Vector3();
+  const inverseRoot=new T.Matrix4(),localMatrix=new T.Matrix4();
   function update(observer) {
     nearby.clear();
+    root.updateWorldMatrix(true,false);
+    inverseRoot.copy(root.matrixWorld).invert();
     for(const actor of actors){
       if(!actor.visible)continue;
       actor.updateWorldMatrix(true,false);
-      actorPosition.setFromMatrixPosition(actor.matrixWorld);
+      actorPosition.setFromMatrixPosition(actor.matrixWorld).applyMatrix4(inverseRoot);
       // Keep distant actors outside the animation and instance update budget.
       if(observer&&(actorPosition.x-observer.x)**2+(actorPosition.z-observer.z)**2>970**2)continue;
       nearby.add(actor);actor.updateMatrixWorld(true);
@@ -87,7 +90,7 @@ export function batchPark(root,actors) {
       for(let i=0;i<objects.length;i++) {
         if(!nearby.has(owners[i]))continue;
         const object=objects[i],material=object.material;
-        batch.setMatrixAt(count,object.matrixWorld);
+        batch.setMatrixAt(count,localMatrix.multiplyMatrices(inverseRoot,object.matrixWorld));
         tint.copy(material.color);
         if(material.emissive?.getHex())tint.multiplyScalar(1+material.emissiveIntensity*3);
         batch.setColorAt(count++,tint);

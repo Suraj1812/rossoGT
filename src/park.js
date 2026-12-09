@@ -38,7 +38,7 @@ function canvasTexture(size,paint) {
   texture.colorSpace = T.SRGBColorSpace;
   return texture;
 }
-export function createPark(theme=defaultDriveTheme,onTexturesReady) {
+export function createPark(theme=defaultDriveTheme,onTexturesReady,connected) {
   if(!Object.hasOwn(driveRoutes,theme))theme=defaultDriveTheme;
   const loader=new T.TextureLoader(new T.LoadingManager(onTexturesReady));
   const texturesLoaded=new Map();
@@ -63,7 +63,8 @@ export function createPark(theme=defaultDriveTheme,onTexturesReady) {
   const roadHalfWidth=highway?10.5:6.5;
   const root = new T.Group();
   const random = randomGenerator();
-  const {curve:route,profile}=makeDriveRoute(theme);
+  const {curve:route,profile:localProfile}=makeDriveRoute(theme);
+  const profile=connected??localProfile;
   const samples=route.getSpacedPoints(segments);
   const roadDistance=createRoadIndex(samples);
   const asphalt=createAsphalt(loadTexture('asphalt.jpg',[1,1]),loadTexture('asphalt-normal.jpg',[1,1],false));
@@ -74,7 +75,7 @@ export function createPark(theme=defaultDriveTheme,onTexturesReady) {
   grassSurface.normalMap=loadTexture(desert?'sand-normal.jpg':'grass-normal.jpg',regional?[1,1]:[72*scale,72*scale],false);
   grassSurface.normalScale.set(.65,.65);
   const rockTexture=regional&&!urban?loadTexture('dark-rock-diff.jpg',[1,1]):null;
-  const terrainHeight=regional?addRegionalTerrain(root,theme,samples,grassSurface,rockTexture):null;
+  const terrainHeight=regional?addRegionalTerrain(root,theme,samples,grassSurface,rockTexture,profile):null;
   if(!regional) {
     const terrain=new T.PlaneGeometry(700*scale,700*scale,80,80);
     const terrainPositions=terrain.attributes.position;
@@ -568,15 +569,23 @@ export function createPark(theme=defaultDriveTheme,onTexturesReady) {
       instanceStreetAsset(root,planter,entryPlanters,{height:.61});
     }
   }
-  let isNight=false,isRain=false;
+  let isNight=false,isRain=false,environmentActive=true;
+  function setEnvironmentActive(active) {
+    if(environmentActive===active)return;
+    environmentActive=active;
+    if(!active)region?.stopMedia();
+    sky.visible=sun.visible=ambient.visible=active;
+    moon.visible=stars.visible=active&&isNight;
+    rain.visible=active&&isRain;
+  }
   function weather(night,raining) {
     isNight=night;isRain=raining;
     region?.setNight(night);
     lampBulb.color.setHex(night?0xffcb76:0xd6cfb6).multiplyScalar(night?4.1:1);
     for(const light of streetLights)light.intensity=night?235:0;
-    moon.visible=stars.visible=night;
+    moon.visible=stars.visible=environmentActive&&night;
     setSkyWeather(sky,night,raining);
-    rain.visible=raining;lampPools.visible=night;lampPools.material.opacity=raining?.47:.36;
+    rain.visible=environmentActive&&raining;lampPools.visible=night;lampPools.material.opacity=raining?.47:.36;
     asphalt.setRain(raining);
     sun.color.setHex(night?0x93b3ec:0xffeed4);
     sun.intensity=night?.32:raining?.72:2.65;
@@ -691,7 +700,7 @@ export function createPark(theme=defaultDriveTheme,onTexturesReady) {
     });
     region?.update(time,step,position);
     batches.update(position);
-    if(isRain) {
+    if(environmentActive&&isRain) {
       rain.position.set(position.x,0,position.z);
       for(let i=0;i<rainPositions.length;i+=6) {
         rainPositions[i+1]-=step*30;rainPositions[i+4]-=step*30;
@@ -716,6 +725,11 @@ export function createPark(theme=defaultDriveTheme,onTexturesReady) {
     }
     return Math.abs(x)>180*scale || Math.abs(z)>145*scale;
   }
+  function walkingBlocked(x,z) {
+    if(region?.occupied(x,z,.24)||terrainHeight?.(x,z)>.2)return true;
+    if(region?.footSite?.({x,z}))return false;
+    return collision(x,z);
+  }
   function quality(preset) {
     if(sun.shadow.mapSize.x!==preset.shadow) {
       sun.shadow.map?.dispose();sun.shadow.map=null;
@@ -734,7 +748,7 @@ export function createPark(theme=defaultDriveTheme,onTexturesReady) {
     return {x:point.x,z:point.z,heading:Math.atan2(tangent.x,tangent.z)};
   }
   function dispose() {
-    disposed=true;
+    disposed=true;region?.stopMedia();
     const geometries=new Set(),materials=new Set(),textures=new Set(texturesLoaded.values());
     root.traverse(object=>{
       if(object.geometry&&!isSharedStreetAsset(object.geometry))geometries.add(object.geometry);
@@ -753,5 +767,5 @@ export function createPark(theme=defaultDriveTheme,onTexturesReady) {
     root.removeFromParent();
   }
   weather(false,false);
-  return {root,route,dispose,setPedestrianLoader,installProps,daylight,roadDistance,onRoad:region?((x,z)=>region.network.onRoad(x,z)||!!region.interaction({x,z})):((x,z)=>roadDistance(x,z)<roadHalfWidth+.1),mapRoads:region?.mapRoads,shuttleStops:region?.shuttleStops,cameraBlocked:region?.occupied,interaction:region?.interaction,hitTraffic:region?.hitTraffic,resetTraffic:region?.resetTraffic,update,weather,spawn,collision,quality,roadHalfWidth,theme,length:route.getLength(),stats:batches.stats};
+  return {root,route,dispose,setPedestrianLoader,installProps,setEnvironmentActive,stopMedia:()=>region?.stopMedia(),daylight,roadDistance,onRoad:region?((x,z)=>region.network.onRoad(x,z)||!!region.interaction({x,z})):((x,z)=>roadDistance(x,z)<roadHalfWidth+.1),walkingBlocked,mapRoads:region?.mapRoads,shuttleStops:region?.shuttleStops,cameraBlocked:region?.occupied,footSite:region?.footSite,interaction:region?.interaction,hitTraffic:region?.hitTraffic,resetTraffic:region?.resetTraffic,update,weather,spawn,collision,quality,roadHalfWidth,theme,length:route.getLength(),stats:batches.stats};
 }

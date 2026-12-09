@@ -28,18 +28,10 @@
   <section class="drive-hud" aria-label="Test drive controls" hidden>
     <div class="drive-top">
       <button type="button" data-exit-drive aria-label="Return to car">←</button>
-      <div class="drive-title">
-        <span class="drive-model" data-drive-model></span>
-        <span class="drive-location" data-drive-location></span>
-      </div>
+      <span class="drive-model" data-drive-model></span>
       <div class="drive-toolbar">
-        <button type="button" data-theme aria-label="Choose route" aria-controls="drive-routes" aria-expanded="false"></button>
         <button type="button" data-settings aria-label="Drive settings" aria-controls="drive-settings" aria-expanded="false"></button>
       </div>
-    </div>
-    <div class="drive-panel route-panel" id="drive-routes" hidden>
-      <span class="panel-label">Route</span>
-      <div data-route-options></div>
     </div>
     <div class="drive-panel settings-panel" id="drive-settings" hidden>
       <button type="button" data-quality aria-label="Graphics quality">Auto</button>
@@ -49,14 +41,19 @@
       <button type="button" data-sound aria-pressed="false" aria-label="Mute sound"></button>
       <button type="button" data-reset aria-label="Reset car"></button>
     </div>
+    <output class="walk-site" data-walk-site></output>
     <button class="drive-interaction" type="button" data-interaction hidden aria-label="Interact"></button>
-    <div class="drive-activity">
-      <select data-activity aria-label="Driving activity">
-        <option value="">Free drive</option><option value="sprint">Checkpoint sprint</option>
-        <option value="shuttle">Passenger shuttle</option><option value="precision">Precision stops</option>
-      </select>
-      <output data-objective aria-live="off"></output>
-    </div>
+    <dialog class="property-dialog" data-property-dialog aria-labelledby="property-name">
+      <div class="property-header">
+        <div><h2 id="property-name" data-property-name></h2><p data-property-funds></p></div>
+        <button type="button" data-property-close aria-label="Close shop">×</button>
+      </div>
+      <div class="property-actions">
+        <button type="button" data-property-service></button>
+        <button type="button" data-property-buy></button>
+      </div>
+      <p data-property-status aria-live="polite"></p>
+    </dialog>
     <canvas class="drive-map" data-drive-map aria-label="Route map with your car position"></canvas>
     <div class="drive-bottom">
       <div class="speedometer">
@@ -65,9 +62,11 @@
         <i><span data-revs></span></i>
       </div>
       <p class="sr-only">Use WASD or arrows to drive, Space to brake, H for horn, C for camera and R to reset.</p>
+      <p class="walk-help">W/S walk · A/D turn · F return to car</p>
       <div class="drive-actions">
         <button type="button" data-pause aria-label="Pause drive"></button>
         <button type="button" data-camera>Cabin</button>
+        <button type="button" data-walk aria-pressed="false" aria-label="Get out of the car">Walk</button>
         <button type="button" data-control="horn">Horn</button>
 
       </div>

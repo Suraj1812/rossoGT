@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {pedestrianVariants} from '../src/street-assets.js';
+import {creativeCount} from '../src/billboard-programming.js';
+import {loadPropertyWallet,properties,savePropertyWallet,transactProperty} from '../src/world-properties.js';
 import {createPark} from '../src/park.js';
 import {makeDriveRoute} from '../src/drive-routes.js';
 import {createRoadNetwork} from '../src/road-network.js';
@@ -133,4 +135,70 @@ test('New York has 28 rigged pedestrian variants with idle and captured walking 
    assert.equal(glb.subarray(offset,offset+signature.length/2).toString('hex'),signature,`${name} texture ${image.name}`);
   }
  }
+});
+
+test('one simulator world joins every district and keeps within-world landmark collisions',async()=>{
+ const {createSimulatorWorld}=await import('../src/simulator-world.js');
+ const world=createSimulatorWorld();
+ try {
+  const districts=world.zones.filter(zone=>zone.offset);
+  assert.equal(districts.length,4);
+  assert(world.length>65_000);
+  assert(districts.every(zone=>!zone.profile.leftHand));
+  for(const [i,zone] of world.zones.entries()){
+   const previous=world.zones[i-1];
+   if(previous){
+    assert(previous.curve.getPointAt(1).distanceTo(zone.curve.getPointAt(0))<1e-7);
+    assert(previous.curve.getTangentAt(1).dot(zone.curve.getTangentAt(0))>.999);
+   }
+   for(const t of [.0003,.015,.4,.83,.984,.9997]){
+    const point=zone.curve.getPointAt(t),direction=zone.curve.getTangentAt(t);
+    const lane={x:point.x-direction.z*6.2,z:point.z+direction.x*6.2};
+    assert(world.onRoad(lane.x,lane.z),zone.name+' missing road at '+t);
+    assert(!world.collision(lane.x,lane.z),zone.name+' blocks the through lane at '+t);
+   }
+  }
+  const square=world.landmarks.find(landmark=>landmark.id==='times-square');
+  assert.equal(world.locationAt(square.point),'Times Square');
+  assert(world.root.getObjectByName('led-billboard'));
+  assert.equal(creativeCount,100);
+  for(const property of properties) {
+   const t=property.distance/districts[0].curve.getLength();
+   const point=districts[0].curve.getPointAt(t);
+   const x=point.x+property.offset-Math.sign(property.offset)*10.7;
+   assert.equal(world.footSite({x,z:point.z})?.id,property.id);
+   assert(!world.walkingBlocked(x,point.z),property.name+' entrance is blocked');
+  }
+  const bridge=world.zones.find(zone=>zone.river);
+  assert(world.root.getObjectByName('harbor-river-bridge'));
+  assert(world.collision(bridge.middle.x+45,bridge.middle.z));
+  assert(!world.collision(bridge.middle.x,bridge.middle.z));
+  const frontier=world.zones.find(zone=>zone.base).basePoint;
+  assert(world.root.getObjectByName('frontier-army-base'));
+  assert(world.collision(frontier.x-60,frontier.z));
+  const camera=new T.PerspectiveCamera();
+  const player={x:frontier.x-75,z:frontier.z,speed:2,heading:Math.PI/2};
+  for(let i=0;i<45;i++)world.update(i*.05,.05,player,camera);
+  assert(!world.collision(frontier.x-60,frontier.z));
+  assert(world.onRoad(frontier.x-53,frontier.z));
+  assert(world.collision(frontier.x-73,frontier.z+16));
+ }finally{world.dispose();}
+});
+
+test('property purchases and services use an in-game wallet and survive a reload',()=>{
+ const data=new Map();
+ const storage={getItem:key=>data.get(key),setItem:(key,value)=>data.set(key,value)};
+ const wallet=loadPropertyWallet(storage);
+ const [hostel,market]=properties;
+ assert.equal(transactProperty(wallet,hostel,'buy').changed,true);
+ assert.equal(transactProperty(wallet,hostel,'buy').changed,false);
+ assert.equal(transactProperty(wallet,hostel,'service').changed,true);
+ assert.equal(transactProperty(wallet,market,'service').changed,true);
+ assert.equal(transactProperty(wallet,market,'buy').changed,true);
+ assert.equal(wallet.cash,180000-hostel.price-market.price-market.servicePrice);
+ assert(savePropertyWallet(storage,wallet));
+ assert.deepEqual(loadPropertyWallet(storage),wallet);
+ assert.deepEqual(wallet.owned,[hostel.id,market.id]);
+ assert.equal(wallet.stays,1);
+ assert.equal(wallet.water,1);
 });
