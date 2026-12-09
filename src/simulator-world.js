@@ -13,7 +13,25 @@ export function createSimulatorWorld({onAssetsReady,streetAssets,landmarkAssets}
  const viewProjection=new T.Matrix4(),frustum=new T.Frustum();
  const localPlayer={};
  let preset,night=false,raining=false,active,disposed=false;
- const landmarks=createWorldLandmarks(root,layout.zones,onAssetsReady);
+ // Stable light counts keep the renderer from rebuilding shaders at district boundaries.
+ const impactLight=new T.PointLight(0xff9d43,0,15,2);
+ const streetLights=Array.from({length:3},()=>new T.PointLight(0xffd9a1,0,38,2));
+ root.add(impactLight,...streetLights);
+ const lighting={
+  flash(origin,source){
+   if(source.intensity<=impactLight.intensity)return;
+   impactLight.intensity=source.intensity;
+   origin.localToWorld(impactLight.position.copy(source.position));
+  },
+  street(origin,source){
+   const light=streetLights.reduce((lowest,item)=>item.intensity<lowest.intensity?item:lowest);
+   if(source.intensity<=light.intensity)return;
+   light.intensity=source.intensity;
+   origin.localToWorld(light.position.copy(source.position));
+  }
+ };
+ for(const light of streetLights)light.visible=false;
+ const landmarks=createWorldLandmarks(root,layout.zones,onAssetsReady,lighting.flash);
  const propsReady=new Map();
  const landmarkReady=landmarkAssets?.then(props=>{if(!disposed)landmarks.installProps(props);});
  landmarkReady?.catch(()=>{});
@@ -27,7 +45,7 @@ export function createSimulatorWorld({onAssetsReady,streetAssets,landmarkAssets}
  }
  function makeDistrict(district) {
   if(disposed||worlds.has(district.id))return worlds.get(district.id);
-  const park=createPark(district.id,onAssetsReady,district.profile);
+  const park=createPark(district.id,onAssetsReady,district.profile,lighting);
   park.root.position.copy(district.offset);park.root.name='district-'+district.id;
   park.setEnvironmentActive(false);
   park.root.visible=false;
@@ -79,6 +97,7 @@ export function createSimulatorWorld({onAssetsReady,streetAssets,landmarkAssets}
  }
  function weather(nextNight,nextRain) {
   night=nextNight;raining=nextRain;
+  for(const light of streetLights)light.visible=night;
   let fog;
   for(const park of worlds.values()){
    const districtFog=park.weather(night,raining);
@@ -90,6 +109,8 @@ export function createSimulatorWorld({onAssetsReady,streetAssets,landmarkAssets}
   return fog;
  }
  function update(time,dt,state,camera) {
+  impactLight.intensity=0;
+  for(const light of streetLights)light.intensity=0;
   camera.updateMatrixWorld?.();
   localCamera.frustum=camera.projectionMatrix&&!camera.userData?.useWorldMirrors?
    frustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)):undefined;

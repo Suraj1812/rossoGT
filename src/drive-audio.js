@@ -11,12 +11,25 @@ export function createDriveAudio() {
   let active = false;
   let generation = 0;
 
-  function unlock() {
+  function ensureContext() {
     if(!context) {
       context=new AudioContext();master=context.createGain();
       master.gain.value=muted?0:.7;master.connect(context.destination);
     }
+  }
+
+  function unlock() {
+    ensureContext();
     return context.resume();
+  }
+
+  function prepare() {
+    ensureContext();
+    if(!engineBuffer)engineBuffer=fetch(preparedAsset('/assets/drive/engine.wav')).then(async response=>{
+      if(!response.ok)throw new Error('Engine recording unavailable');
+      return context.decodeAudioData(await response.arrayBuffer());
+    }).catch(error=>{engineBuffer=undefined;throw error;});
+    return engineBuffer;
   }
 
   async function start() {
@@ -25,11 +38,7 @@ export function createDriveAudio() {
     await unlock();
     if(engine) return;
     try {
-      if(!engineBuffer)engineBuffer=fetch(preparedAsset('/assets/drive/engine.wav')).then(async response=>{
-        if(!response.ok)throw new Error('Engine recording unavailable');
-        return context.decodeAudioData(await response.arrayBuffer());
-      }).catch(error=>{engineBuffer=undefined;throw error;});
-      const buffer=await engineBuffer;
+      const buffer=await prepare();
       if(!active || token!==generation) return;
       engine = context.createBufferSource();
       engine.buffer = buffer;
@@ -127,5 +136,5 @@ export function createDriveAudio() {
     if(master) master.gain.setTargetAtTime(muted?0:.7,context.currentTime,.04);
     return muted;
   }
-  return {start,stop,update,impact,setHorn,toggleMute,unlock};
+  return {prepare,start,stop,update,impact,setHorn,toggleMute,unlock};
 }

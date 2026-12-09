@@ -146,7 +146,9 @@ async function init() {
   renderer.toneMapping = T.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.07;
   const scene = new T.Scene();
+  let renderInterrupted=false;
   drive = createDrive(renderer,scene,()=>{
+    renderInterrupted=false;
     active.rig.visible=true;
     viewer.setVehicle(active,vehicles[vehicleIndex].name);
     if(!routing&&resolveRoute(location.href).mode==='drive')choose(carPath(vehicleIndex,'explore'),true);
@@ -181,7 +183,6 @@ async function init() {
         if(!vehicle.rig.parent)scene.add(vehicle.rig);
       }
       await drive.prepare(fleet,vehicle,progress);
-      loadingBar.value=loadingBar.max;
       if(selected!==vehicleIndex||!complete||location.pathname!==requestedPath)return;
       drive.begin(vehicle,vehicles[selected],{deferred:deeplink});
       const driveUrl=new URL(location.href);
@@ -195,6 +196,10 @@ async function init() {
       viewer.setComplete(false);
       canvas.setAttribute('aria-label','Driving '+vehicles[selected].name+'. Use WASD or arrow keys to drive, Space to brake, H for horn, C for cabin, F to get out and Escape to exit.');
       canvas.focus({preventScroll:true});syncView();
+      progress('Preparing the starting view');
+      try {drive.frame(performance.now(),Math.max(1,canvas.clientWidth),Math.max(1,canvas.clientHeight));}
+      catch(error) {reportRenderError(error);}
+      loadingBar.value=loadingBar.max;
     } catch(error) {
       drivingModels.delete(selected);
       status.textContent='Drive could not start. Please try again.';
@@ -317,13 +322,18 @@ async function init() {
   canvas.addEventListener('webglcontextlost',event=>{
     event.preventDefault();
     contextLost = true;
+    drive.graphicsInterrupted();
     status.textContent = '3D rendering paused.';
   });
   canvas.addEventListener('webglcontextrestored',()=>{
     contextLost = false;
+    renderInterrupted=false;
+    try {drive.graphicsRestored();}
+    catch(error) {reportRenderError(error);}
     status.textContent = '';
     dirty = true;
   });
+  document.querySelector('[data-resume]').addEventListener('click',()=>{renderInterrupted=false;dirty=true;});
 
   function drawCatalog() {
     renderer.setScissorTest(false);
@@ -359,7 +369,7 @@ async function init() {
   }
 
   function draw(now) {
-    if(contextLost||!loadingPanel.hidden) return;
+    if(contextLost||renderInterrupted||!loadingPanel.hidden) return;
     const idle = drive.running || vehicleIndex>=0 && !reduceMotion.matches && assembly === 0;
     if(!dirty && !idle) return;
     dirty = false;
@@ -367,8 +377,10 @@ async function init() {
       resized = false;
       width = Math.max(1,canvas.clientWidth);
       height = Math.max(1,canvas.clientHeight);
-      renderer.setPixelRatio(Math.min(devicePixelRatio,width<650 ? 1.65 : 1.85));
-      renderer.setSize(width,height,false);
+      if(!drive.running) {
+        renderer.setPixelRatio(Math.min(devicePixelRatio,width<650 ? 1.65 : 1.85));
+        renderer.setSize(width,height,false);
+      }
     }
     if(drive.running) {
       drive.frame(now,width,height);
@@ -413,9 +425,16 @@ async function init() {
     renderer.render(scene,viewer.camera);
   }
 
+  function reportRenderError(error) {
+    renderInterrupted=true;
+    console.error(error);
+    if(drive.running)drive.renderInterrupted();
+    else status.textContent='3D rendering stopped. Reload to retry.';
+  }
   function frame(now) {
-    draw(now);
     requestAnimationFrame(frame);
+    try {draw(now);}
+    catch(error) {reportRenderError(error);}
   }
   // Reveal the title only after a successful first frame.
   syncProgress();

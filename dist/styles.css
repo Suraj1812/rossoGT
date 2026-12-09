@@ -275,6 +275,9 @@ h1[data-vehicle="lamborghini"] { font-size:clamp(36px,8.5vmin,93px); }
 .drive-hud button svg { width:22px;height:22px; }
 .drive-hud .resume-drive { width:68px!important;height:68px!important;border-radius:50%!important;box-shadow:0 12px 60px #0008!important; }
 .resume-drive svg { width:30px!important;height:30px!important;margin-left:3px; }
+.drive-pause-message { position:absolute;left:50%;top:calc(50% + 41px);transform:translateX(-50%);margin:0;
+  width:max-content;max-width:calc(100% - 32px);padding:8px 12px;border-radius:8px;
+  background:#121b22ee;color:#fff4de;text-align:center;font:500 14px/1.4 system-ui;pointer-events:none; }
 .drive-hud [data-quality] { border-radius:9px;min-height:44px; }
 @media (max-width:650px) {
   h1.vehicle-name { top:12%;font-size:clamp(52px,15vw,80px); }

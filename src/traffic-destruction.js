@@ -4,7 +4,7 @@ const SHARDS=240;
 const SPARKS=72;
 const MAX_CRASHES=4;
 
-export function createTrafficDestruction(root) {
+export function createTrafficDestruction(root,reportFlash) {
   const shardShape=new T.DodecahedronGeometry(1);
   const wheelShape=new T.CylinderGeometry(1,1,1,18);
   const shardMaterial=new T.MeshStandardMaterial({metalness:.36,roughness:.46,vertexColors:false});
@@ -26,7 +26,7 @@ export function createTrafficDestruction(root) {
   const smokeMap=new T.CanvasTexture(canvas);
   const sparkMaterial=new T.LineBasicMaterial({vertexColors:true,blending:T.AdditiveBlending,transparent:true,depthWrite:false,toneMapped:false});
   const light=new T.PointLight(0xff9d43,0,15,2);
-  root.add(light);
+  if(!reportFlash)root.add(light);
   const impacts=[];
   const dummy=new T.Object3D(),color=new T.Color();
 
@@ -192,11 +192,17 @@ export function createTrafficDestruction(root) {
         sprite.material.opacity=Math.min(1,time*12)*(1-progress)**1.55*(i<4?.68:.80);
       });
     }
+    if(light.intensity>0)reportFlash?.(root,light);
   }
 
   function reset() {
     light.intensity=0;
     for(const impact of impacts)impact.group.visible=false;
+  }
+  if(reportFlash) {
+    const impact=createImpact();
+    impact.group.visible=false;
+    impacts.push(impact);
   }
   return {explode,update,reset};
 }

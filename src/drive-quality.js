@@ -34,5 +34,5 @@ export function createDriveQuality(renderer,park,button,{mode:initialMode='auto'
     samples=0;total=0;
   }
   button.addEventListener('click',cycle);
-  return {resize,sample,setPark(next){park=next;apply();},reset(){previous=0;warmup=1500;},get label(){return order[tier];}};
+  return {resize,sample,prepare:()=>park.quality(presets[order[tier]]),setPark(next){park=next;apply();},reset(){previous=0;warmup=1500;},get label(){return order[tier];}};
 }

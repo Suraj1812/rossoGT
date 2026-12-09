@@ -13,7 +13,7 @@ export async function prepareMedia(progress) {
    const path=files[next++];
    if(!media.has(path)){
     const load=async()=>{
-     const response=await fetch(path);
+     const response=await fetch(path,{signal:AbortSignal.timeout(30_000)});
      if(!response.ok)throw Error('Could not download '+path);
      return response.blob();
     };

@@ -86,7 +86,8 @@
       <div><button type="button" class="steering-pad" data-steering-pad aria-label="Drag left or right to steer"><span aria-hidden="true">↔</span></button></div>
       <div><button type="button" data-control="reverse" aria-label="Reverse">R</button><button type="button" data-control="brake" aria-label="Brake">Brake</button><button type="button" data-control="forward" aria-label="Accelerate">↑</button></div>
     </div>
-    <button type="button" class="resume-drive" data-resume hidden>Resume drive</button>
+    <button type="button" class="resume-drive" data-resume aria-describedby="drive-pause-message" hidden>Resume drive</button>
+    <p id="drive-pause-message" class="drive-pause-message" role="status" hidden></p>
   </section>
   <script>
     const canvas = document.getElementById('car');

@@ -151,8 +151,8 @@ function riverTraffic(root,zone,river) {
  });
 }
 
-function linkTraffic(root,zone,createVehicle) {
- const destruction=createTrafficDestruction(root),vehicles=[];
+function linkTraffic(root,zone,createVehicle,reportFlash) {
+ const destruction=createTrafficDestruction(root,reportFlash),vehicles=[];
  const trafficRoot=new T.Group();
  root.add(trafficRoot);
  const distance=zone.curve.getLength();
@@ -384,7 +384,7 @@ function makeBase(root,zone,roadMaterial,nightPoints) {
  };
 }
 
-export function createWorldLandmarks(root,zones,onLoad) {
+export function createWorldLandmarks(root,zones,onLoad,reportFlash) {
  const group=new T.Group();root.add(group);
  let finishTextures,failTextures;
  const texturesReady=new Promise((resolve,reject)=>{finishTextures=resolve;failTextures=reject;});
@@ -461,7 +461,7 @@ export function createWorldLandmarks(root,zones,onLoad) {
    beam(local,white,[x,0,z],[x,2.5,z],.045);
    makeSign(local,label.toUpperCase(),5.7,[x,3.15,z],Math.atan2(d.x,d.z));
   }
-  entries.set(zone,{distance:createRoadIndex(points),river,local,boats,traffic:linkTraffic(local,zone,createVehicle)});
+  entries.set(zone,{distance:createRoadIndex(points),river,local,boats,traffic:linkTraffic(local,zone,createVehicle,reportFlash)});
  }
  for(const {p} of nightPoints)boxAt(group,bridgeBulb,[p.x,p.y+.13,p.z],[.37,.15,.32],false);
  const orderedLights=new Array(nightPoints.length);

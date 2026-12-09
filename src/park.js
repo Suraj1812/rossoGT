@@ -38,7 +38,7 @@ function canvasTexture(size,paint) {
   texture.colorSpace = T.SRGBColorSpace;
   return texture;
 }
-export function createPark(theme=defaultDriveTheme,onTexturesReady,connected) {
+export function createPark(theme=defaultDriveTheme,onTexturesReady,connected,lighting) {
   if(!Object.hasOwn(driveRoutes,theme))theme=defaultDriveTheme;
   let finishTextures,rejectTextures;
   const texturesReady=new Promise((resolve,reject)=>{finishTextures=resolve;rejectTextures=reject;});
@@ -133,7 +133,7 @@ export function createPark(theme=defaultDriveTheme,onTexturesReady,connected) {
     return object;
   }
   ribbon(0,roadHalfWidth*2,.02,roadSurface);
-  const region=regional?createRegionalWorld(root,route,profile,roadSurface,random,loadTexture,pavementMaps):null;
+  const region=regional?createRegionalWorld(root,route,profile,roadSurface,random,loadTexture,pavementMaps,lighting?.flash):null;
   const crossings=urban?region.network.junctions:[];
   for(const side of [-1,1]) {
     if(urban) {
@@ -326,7 +326,7 @@ export function createPark(theme=defaultDriveTheme,onTexturesReady,connected) {
   const lampBulb=new T.MeshBasicMaterial({color:0xd6cfb6});
   const liveLamps=new Array(streetLights.length);
   const liveDistances=new Float64Array(streetLights.length);
-  for(const light of streetLights)root.add(light);
+  if(!lighting)for(const light of streetLights)root.add(light);
   const poolMap=canvasTexture(64,(ctx,size)=>{
     const glow=ctx.createRadialGradient(32,32,0,32,32,32);
     glow.addColorStop(0,'rgba(255,231,183,.60)');glow.addColorStop(.38,'rgba(255,218,154,.27)');
@@ -652,6 +652,7 @@ export function createPark(theme=defaultDriveTheme,onTexturesReady,connected) {
       for(let i=0;i<streetLights.length;i++) {
         streetLights[i].position.copy(liveLamps[i]);
         streetLights[i].intensity=235*(1-T.MathUtils.smoothstep(Math.sqrt(liveDistances[i]),24,37));
+        if(streetLights[i].intensity>0)lighting?.street(root,streetLights[i]);
       }
     }
     for(const walker of walkers) {

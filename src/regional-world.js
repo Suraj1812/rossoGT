@@ -92,7 +92,7 @@ function streetStrip(parent,points,width,mat,height=.036) {
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(vertices,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(indices);g.computeVertexNormals();
  const mesh=new T.Mesh(g,mat);mesh.receiveShadow=true;parent.add(mesh);
 }
-export function createRegionalWorld(root,route,profile,roadSurface,random,loadTexture,pavementMaps) {
+export function createRegionalWorld(root,route,profile,roadSurface,random,loadTexture,pavementMaps,reportFlash) {
  const network=createRoadNetwork(route,profile),region=profile.region,urban=!!profile.urban;
  const obstacles=[],shuttleStops=[],actors=[],signals=[],traffic=[],places=[],gates=[];
  const sidewalk=createVerge(urban?0xc1b9ab:0x817a69,urban?'concrete':'gravel',pavementMaps);
@@ -508,7 +508,7 @@ export function createRegionalWorld(root,route,profile,roadSurface,random,loadTe
   const g=oriented(d/length,side*12.1);
   block(g,[.13,1,.13],[0,.5,0],surface(0xe5e2d6));block(g,[.16,.2,.15],[0,.78,0],surface(0x303839));
  }
- const buildVehicle=createTrafficModels(),destruction=createTrafficDestruction(root);
+ const buildVehicle=createTrafficModels(),destruction=createTrafficDestruction(root,reportFlash);
  const parkedVehicles=[];
  const bodyColors=[0xc1c6c4,0x465564,0x8c3a31,0x858b8e,0xe3d9b8];
  function vehicle(index,parked) {

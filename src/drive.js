@@ -26,6 +26,7 @@ export function createDrive(renderer,scene,onExit) {
   const revBar=ui.querySelector('[data-revs]');
   const modelText=ui.querySelector('[data-drive-model]');
   const pauseButton=ui.querySelector('[data-resume]');
+  const pauseMessage=ui.querySelector('#drive-pause-message');
   const walkButton=ui.querySelector('[data-walk]');
   const audio=createDriveAudio();
   const camera=new T.PerspectiveCamera(49,1,.06,1550);
@@ -233,6 +234,7 @@ export function createDrive(renderer,scene,onExit) {
     setDriveIcon(ui.querySelector('[data-camera]'),'cabin','Driver seat view');
     ui.hidden=false;
     pauseButton.hidden=true;
+    pauseButton.disabled=false;pauseMessage.hidden=true;
     document.body.setAttribute('data-driving','');
     fleet?.root.removeFromParent();
     fleet=preparedFleet??createWorldVehicles(park,members,vehicle);
@@ -303,15 +305,40 @@ export function createDrive(renderer,scene,onExit) {
     chaseHeading=state.heading;
     positionCamera(0);
   }
-  function pause() {
+  function showPauseMessage(message) {
+    pauseMessage.textContent=message;
+    pauseMessage.hidden=!message;
+  }
+  function pause(message='Drive paused. Select Resume to continue.') {
     if(!running||paused) return;
     paused=true;pausedFrameDrawn=false;clearControls();audio.stop();
     closePanels();pauseButton.hidden=false;
+    showPauseMessage(message);
   }
   function resume() {
-    if(!running) return;
+    if(!running||pauseButton.disabled) return;
     paused=false;previous=undefined;pauseButton.hidden=true;clearControls();document.querySelector('#car').focus({preventScroll:true});
+    showPauseMessage('');
     if(!walker)audio.start().catch(error=>console.warn('Audio unavailable',error));
+  }
+  function graphicsInterrupted() {
+    if(!running)return;
+    pause();
+    pauseButton.disabled=true;
+    showPauseMessage('Graphics interrupted. Reconnecting…');
+  }
+  function graphicsRestored() {
+    for(const environment of environments.values())environment.dispose();
+    environments.clear();
+    if(!running)return;
+    pauseButton.disabled=false;
+    updateWeather();
+    showPauseMessage('Graphics restored. Select Resume to continue.');
+  }
+  function renderInterrupted() {
+    if(!running)return;
+    pause();
+    showPauseMessage('Rendering paused. Select Resume to retry.');
   }
   const settingsButton=ui.querySelector('[data-settings]');
   const settingsPanel=ui.querySelector('#drive-settings');
@@ -346,7 +373,10 @@ export function createDrive(renderer,scene,onExit) {
       preparation=(async()=>{
         await Promise.all([
           park.prepare(progress),
-          prepareMedia(()=>progress('Downloading sound and billboard videos')),
+          prepareMedia(()=>progress('Downloading sound and billboard videos')).then(()=>{
+            progress('Preparing engine audio');
+            return audio.prepare().catch(error=>console.warn('Engine audio unavailable',error));
+          }),
           Promise.all(Array.from({length:pedestrianVariants},(_,i)=>streetAssets.person(i).then(asset=>{
             peopleReady[i]=asset;progress('Downloading pedestrian models');
           }))),
@@ -357,8 +387,9 @@ export function createDrive(renderer,scene,onExit) {
         finishTracking();
         progress('Preparing graphics');
         await park.prepareCrowds(peopleReady);
-        const initial=park.spawn(),canvasTarget=renderer.getRenderTarget();
-        const warmup=new T.WebGLRenderTarget(128,72);
+        const initial=park.spawn();
+        const viewport=renderer.getViewport(new T.Vector4()),scissor=renderer.getScissor(new T.Vector4());
+        const scissorTest=renderer.getScissorTest();
         const {environment,background,fog}=scene;
         const {enabled:shadows,type:shadowType}=renderer.shadowMap;
         const lights=scene.children.filter(object=>object.isLight).map(light=>[light,light.visible]);
@@ -375,24 +406,31 @@ export function createDrive(renderer,scene,onExit) {
           scene.environment=weatherEnvironment('day');
           scene.background=null;scene.fog=park.weather(false,false);
           for(const [light] of lights)light.visible=false;
+          quality.prepare();
           renderer.shadowMap.enabled=true;
           renderer.shadowMap.type=T.PCFSoftShadowMap;
-          renderer.setRenderTarget(warmup);
+          // The default framebuffer uses the same tone mapping and color space as gameplay.
+          renderer.setViewport(0,0,160,90);
+          renderer.setScissor(0,0,160,90);
+          renderer.setScissorTest(true);
           for(const zone of park.zones) {
-            await new Promise(resolve=>requestAnimationFrame(resolve));
-            const point=zone.offset?zone.curve.getPointAt(.06):zone.middle;
-            const x=point.x,z=point.z;
-            camera.aspect=128/72;camera.updateProjectionMatrix();
-            camera.position.set(x,2.5,z-9);camera.lookAt(x,1.6,z+25);
-            previewFleet.update(0,{x,z},camera,renderer.domElement.height);
-            park.update(0,0,{x,z,speed:0,heading:0},camera);
-            await renderer.compileAsync(scene,camera);
-            renderer.render(scene,camera);
+            for(const t of [.08,.49,.90]){
+              await new Promise(resolve=>requestAnimationFrame(resolve));
+              const point=zone.curve.getPointAt(t),heading=zone.curve.getTangentAt(t);
+              const {x,z}=point;
+              camera.aspect=renderer.domElement.width/Math.max(1,renderer.domElement.height);
+              camera.updateProjectionMatrix();
+              camera.position.set(x-heading.x*9,2.5,z-heading.z*9);
+              camera.lookAt(x+heading.x*25,1.6,z+heading.z*25);
+              previewFleet.update(0,{x,z},camera,renderer.domElement.height);
+              park.update(0,0,{x,z,speed:0,heading:Math.atan2(heading.x,heading.z)},camera);
+              if(t===.08)await renderer.compileAsync(scene,camera);
+              renderer.render(scene,camera);
+            }
           }
           park.update(0,0,initial,camera);
         } finally {
-          renderer.setRenderTarget(canvasTarget);
-          warmup.dispose();
+          renderer.setViewport(viewport);renderer.setScissor(scissor);renderer.setScissorTest(scissorTest);
           park.root.visible=false;
           scene.environment=environment;scene.background=background;scene.fog=fog;
           renderer.shadowMap.enabled=shadows;renderer.shadowMap.type=shadowType;
@@ -624,7 +662,7 @@ export function createDrive(renderer,scene,onExit) {
     event.currentTarget.setAttribute('aria-pressed',String(muted));
   });
   pauseButton.addEventListener('click',resume);
-  ui.querySelector('[data-pause]').addEventListener('click',pause);
+  ui.querySelector('[data-pause]').addEventListener('click',()=>pause());
 
   const steeringPad=ui.querySelector('[data-steering-pad]');
   const steeringThumb=steeringPad.querySelector('span');
@@ -670,8 +708,8 @@ export function createDrive(renderer,scene,onExit) {
     keys.delete(event.code);
     if(event.code==='KeyH') audio.setHorn(false);
   });
-  window.addEventListener('blur',pause);
-  document.addEventListener('visibilitychange',()=>{if(document.hidden) pause();});
+  window.addEventListener('blur',()=>pause('Drive paused while the window was out of focus.'));
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)pause('Drive paused while the tab was hidden.');});
 
   function setBrakeLights(braking,force=false) {
     if(brakeLights===braking&&!force)return;
@@ -830,5 +868,6 @@ export function createDrive(renderer,scene,onExit) {
     pausedFrameDrawn=frozen;
     return true;
   }
-  return {prepare,begin,end,frame,pause,unlockAudio:()=>audio.unlock().catch(error=>console.warn('Audio unavailable',error)),get running(){return running;}};
+  return {prepare,begin,end,frame,pause,unlockAudio:()=>audio.unlock().catch(error=>console.warn('Audio unavailable',error)),
+    graphicsInterrupted,graphicsRestored,renderInterrupted,get running(){return running;}};
 }
